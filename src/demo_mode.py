@@ -275,6 +275,39 @@ demo_manager = DemoModeManager()
 DEMO_FAKE_DMR_ID_INT = 1234567
 DEMO_FAKE_DMR_ID_STR = "1234567"
 
+# Белый список типов сетей, разрешённых для показа и RX-прослушивания в демо-режиме.
+# Все остальные сети (allstar, ysf, dstar, svx и любые будущие) полностью скрыты и заблокированы в демо.
+DEMO_ALLOWED_NETWORK_TYPES = frozenset({
+    "bm",
+    "freedmr",
+    "adn",
+    "tgif",
+    "dmrplus",
+    "custom",
+    "xlx",
+    "m17",
+})
+
+
+def is_demo_allowed_network_type(net_type: Any) -> bool:
+    """Возвращает True только для разрешённых в демо-режиме типов сетей (DMR-сети и M17)."""
+    nt = str(net_type or "").strip().lower()
+    if not nt:
+        return True  # Legacy-хотспоты без явного network_type считаются BrandMeister (bm)
+    return nt in DEMO_ALLOWED_NETWORK_TYPES
+
+
+def is_demo_blocked_hotspot_obj(rt_or_cfg: Any) -> bool:
+    """Возвращает True, если хотспот (Runtime, HotspotConfig или dict) запрещён в демо-режиме."""
+    if not rt_or_cfg:
+        return False
+    cfg = getattr(rt_or_cfg, "config", rt_or_cfg)
+    if isinstance(cfg, dict):
+        nt = cfg.get("network_type") or cfg.get("net_type") or cfg.get("type")
+    else:
+        nt = getattr(cfg, "network_type", None)
+    return not is_demo_allowed_network_type(nt)
+
 
 def mask_hotspot_dict_for_demo(d: dict, index: int = 0) -> dict:
     """Маскирует позывной, DMR ID, Talker Alias, пароли и API-ключи в словаре хотспота для демо-клиента."""
@@ -296,20 +329,29 @@ def mask_hotspot_dict_for_demo(d: dict, index: int = 0) -> dict:
         out["effective_id"] = int(f"{DEMO_FAKE_DMR_ID_STR}{demo_ssid:02d}")
     if out.get("talker_alias"):
         out["talker_alias"] = "Your Name"
+    if out.get("m17_meta_text"):
+        out["m17_meta_text"] = "Your Name"
     if out.get("bm_password"):
         out["bm_password"] = "••••••••••••"
     if out.get("bm_api_key"):
         out["bm_api_key"] = "••••••••••••••••"
+    if out.get("svx_auth_key"):
+        out["svx_auth_key"] = "••••••••••••"
+    if out.get("allstar_password"):
+        out["allstar_password"] = "••••••••••••"
+    if out.get("dstar_password"):
+        out["dstar_password"] = "••••••••••••"
     return out
 
 
 def mask_hotspots_list_for_demo(hotspots: list) -> list:
-    """Маскирует список хотспотов с последовательными индексами для демо-режима."""
-    return [mask_hotspot_dict_for_demo(h, index=idx) if isinstance(h, dict) else h for idx, h in enumerate(hotspots)]
+    """Отфильтровывает запрещённые в демо сети и маскирует разрешённые хотспоты с последовательными индексами."""
+    filtered = [h for h in hotspots if not (isinstance(h, dict) and is_demo_blocked_hotspot_obj(h))]
+    return [mask_hotspot_dict_for_demo(h, index=idx) if isinstance(h, dict) else h for idx, h in enumerate(filtered)]
 
 
 def mask_settings_for_demo(settings_data: dict) -> dict:
-    """Маскирует данные настроек для демо-клиента."""
+    """Маскирует данные настроек для демо-клиента и скрывает запрещённые в демо сети."""
     out = dict(settings_data) if isinstance(settings_data, dict) else settings_data.copy()
     out["bm_ssid"] = 30
     out["ssid"] = 30
@@ -323,6 +365,11 @@ def mask_settings_for_demo(settings_data: dict) -> dict:
     out["qrz_com_password"] = "••••••••••••" if out.get("qrz_com_password") else ""
     if "hotspots" in out and isinstance(out["hotspots"], list):
         out["hotspots"] = mask_hotspots_list_for_demo(out["hotspots"])
+        act_id = out.get("active_hotspot_id")
+        if out["hotspots"] and not any(isinstance(h, dict) and h.get("id") == act_id for h in out["hotspots"]):
+            first_h = out["hotspots"][0]
+            if isinstance(first_h, dict) and first_h.get("id"):
+                out["active_hotspot_id"] = first_h["id"]
     return out
 
 

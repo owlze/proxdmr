@@ -2351,9 +2351,24 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
   // --- Per-Hotspot & Per-Timeslot Smooth VU Meter Engine (Peak Attack, Ballistic Release, Peak Hold) ---
   const VU_PEAK_HOLD_MS = 1000;
   const VU_PEAK_DECAY_RATE = 55.0; // % per second decay after hold
+  const VU_0VU_RMS = 0.25;         // 0 VU nominal level (-12 dBFS RMS / -6 dBFS peak) -> 90.0% bar
+  const VU_RED_ZONE_START_PCT = 93.2; // Exact gap before the last 2 red cubes (~+2 dB..+6 dB clip zone)
   const vuHotspotStates = {};
   let lastVuTickTime = performance.now();
   let vuAnimFrameId = null;
+
+  function computePreAgcVuPercent(rawRms, rawPeak = 0) {
+    // Combine RMS and true sample peak (assuming 6 dB nominal speech crest factor: peak * 0.50)
+    const envRms = Math.max(Number(rawRms) || 0, (Number(rawPeak) || 0) * 0.50);
+    if (envRms <= 0.0005) return 0;
+    if (envRms <= VU_0VU_RMS) {
+      // Normal modulation zone (up to 0 VU = 90.0%, inside the first 30 normal cubes)
+      return Math.min(90, Math.round(Math.pow(envRms / VU_0VU_RMS, 0.62) * 90.0));
+    }
+    // Overdrive & symbolic clipping zone: 0 VU (90%) -> +3 dB (95%, 1st red cube) -> +6 dB (100%, 2nd red cube)
+    const overDb = Math.min(6.0, Math.max(0.0, 20.0 * Math.log10(envRms / VU_0VU_RMS)));
+    return Math.min(100, Math.round(90.0 + (overDb / 6.0) * 10.0));
+  }
 
   function getVuState(hid, slot = 1) {
     if (!hid) hid = "default";
@@ -2419,41 +2434,16 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     const int16 = new Int16Array(buf);
     if (int16.length === 0) return;
     let sumSquares = 0;
+    let maxAbs = 0;
     for (let i = 0; i < int16.length; i++) {
-      const norm = int16[i] / 32768.0;
+      const norm = Math.abs(int16[i]) / 32768.0;
       sumSquares += norm * norm;
+      if (norm > maxAbs) maxAbs = norm;
     }
     const rawRms = Math.sqrt(sumSquares / int16.length);
 
-    // Calculate level taking digital Pre-Gain and active client RX AGC into account
-    const preGainDb = (window.audioPlayer && typeof window.audioPlayer.getPreGainDb === "function")
-      ? window.audioPlayer.getPreGainDb() : 0;
-    const preGainLinear = Math.pow(10.0, preGainDb / 20.0);
-    const effectiveInputRms = rawRms * preGainLinear;
-
-    let effectiveRms = effectiveInputRms;
-    const agcCfg = (window.audioPlayer && typeof window.audioPlayer.getRxAgcConfig === "function")
-      ? window.audioPlayer.getRxAgcConfig() : null;
-    if (agcCfg) {
-      const gainMult = Math.max(1.0, Math.min(12.0, (Number(agcCfg.gainRaw) || 35) / 10.0));
-      if (!agcCfg.enabled) {
-        const manualGain = Math.min(4.0, Math.max(0.4, gainMult / 2.5));
-        effectiveRms = Math.min(1.0, effectiveInputRms * manualGain);
-      } else if (effectiveInputRms >= 0.006) {
-        const targetRms = Math.min(0.42, Math.max(0.08, 0.065 * gainMult));
-        const depthDb = Math.max(6.0, Math.min(30.0, Number(agcCfg.depthDb) || 18.0));
-        const boostRatio = Math.min(1.0, 0.55 + (depthDb / 48.0));
-        const minGainDb = -Math.min(16.0, Math.round(depthDb * 0.8));
-        const diffDb = 20.0 * Math.log10(targetRms) - 20.0 * Math.log10(Math.max(0.001, effectiveInputRms));
-        let gainDb = (diffDb > 0) ? Math.min(depthDb, diffDb * boostRatio) : Math.max(minGainDb, diffDb * 0.85);
-        if (gainMult > 6.0) {
-          gainDb += 20.0 * Math.log10(1.0 + (gainMult - 6.0) * 0.12);
-        }
-        effectiveRms = Math.min(1.0, effectiveInputRms * Math.pow(10.0, gainDb / 20.0));
-      }
-    }
-
-    const pct = Math.min(100, Math.round(Math.pow(effectiveRms * 2.5, 0.75) * 100));
+    // Pre-AGC instrument measurement: true incoming modulation level independent of RX AGC sliders
+    const pct = computePreAgcVuPercent(rawRms, maxAbs);
 
     const st = getVuState(hid, slot);
     st.mode = "RX";
@@ -2565,12 +2555,16 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
 
             if (fillEl && pctChanged) {
               fillEl.style.width = `${curPct}%`;
+              const clipStop = curPct > VU_RED_ZONE_START_PCT
+                ? `${((VU_RED_ZONE_START_PCT / curPct) * 100).toFixed(2)}%`
+                : "100%";
+              fillEl.style.setProperty("--vu-clip-stop", clipStop);
             }
             if (peakEl && peakChanged) {
               if (curPeak > 1.0) {
                 peakEl.style.left = `${Math.min(100, Math.max(0, curPeak))}%`;
                 peakEl.style.opacity = "1";
-                if (curPeak >= 85) {
+                if (curPeak >= VU_RED_ZONE_START_PCT) {
                   peakEl.classList.add("vu-peak-overload");
                 } else {
                   peakEl.classList.remove("vu-peak-overload");
@@ -2588,7 +2582,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
               if (curPeak > 1.0) {
                 vertPeakEl.style.bottom = `${Math.min(100, Math.max(0, curPeak))}%`;
                 vertPeakEl.style.opacity = "1";
-                if (curPeak >= 85) {
+                if (curPeak >= VU_RED_ZONE_START_PCT) {
                   vertPeakEl.classList.add("vu-peak-overload");
                 } else {
                   vertPeakEl.classList.remove("vu-peak-overload");
@@ -2651,27 +2645,31 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       }
 
       let sumSq = 0;
+      let maxAbs = 0;
       let len = 0;
       if (txTimeBuf && typeof window.analyserNode.getFloatTimeDomainData === "function") {
         window.analyserNode.getFloatTimeDomainData(txTimeBuf);
         len = txTimeBuf.length;
         for (let i = 0; i < len; i++) {
-          const s = txTimeBuf[i];
+          const s = Math.abs(txTimeBuf[i]);
           sumSq += s * s;
+          if (s > maxAbs) maxAbs = s;
         }
       } else {
         const bBuf = txByteBuf || new Uint8Array(window.analyserNode.fftSize);
         window.analyserNode.getByteTimeDomainData(bBuf);
         len = bBuf.length;
         for (let i = 0; i < len; i++) {
-          const s = (bBuf[i] - 128) / 128.0;
+          const s = Math.abs((bBuf[i] - 128) / 128.0);
           sumSq += s * s;
+          if (s > maxAbs) maxAbs = s;
         }
       }
       const rawRms = len > 0 ? Math.sqrt(sumSq / len) : 0;
 
       // Microphone input level directly from AnalyserNode (DSP AGC & Gain run server-side)
       let effectiveRms = rawRms;
+      let effectivePeak = maxAbs;
 
       // Respect Noise Gate silence suppression (using cached values, not live DOM/localStorage)
       const gateEn = cachedGateEl ? cachedGateEl.checked : cachedGateEnabled;
@@ -2681,11 +2679,12 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
         const rmsDb = effectiveRms > 0.00001 ? 20.0 * Math.log10(effectiveRms) : -100.0;
         if (rmsDb < gateThr) {
           effectiveRms = 0;
+          effectivePeak = 0;
         }
       }
 
-      // Percentage computed with same power-curve formula as RX
-      const pct = Math.min(100, Math.round(Math.pow(effectiveRms * 2.5, 0.75) * 100));
+      // Percentage computed with same pre-AGC calibrated instrument scale as RX
+      const pct = computePreAgcVuPercent(effectiveRms, effectivePeak);
 
       const st = getVuState(window.activeHotspotId, txSlot);
       st.mode = "TX";

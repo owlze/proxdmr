@@ -4,8 +4,8 @@
  */
 
 import { getCountryInfo, updateFlagElement, getHotspotNetworkType } from '../core/formatters.js?v=2.9.787';
-import { updateAllHotspotRecUI } from '../audio/routing.js?v=2.9.792';
-import { initAudio, releaseMicrophone, applyTxDspSettings, syncActiveAudioTxPreset, startVuMeter, stopVuMeter, resetTxDsp, getVuState, ensureVuMeterLoop } from '../audio/dsp.js?v=2.9.783';
+import { updateAllHotspotRecUI } from '../audio/routing.js?v=2.9.841';
+import { initAudio, releaseMicrophone, applyTxDspSettings, syncActiveAudioTxPreset, startVuMeter, stopVuMeter, resetTxDsp, getVuState, ensureVuMeterLoop } from '../audio/dsp.js?v=2.9.842';
 import { resolveHotspotId as _resolveHotspotId, getHotspotSlot as _getHotspotSlot } from '../core/state.js?v=2.9.698';
 import { getHotspotTot, setHotspotTot, getHotspotPttMode, setHotspotPttMode, getHotspotRogerBeep, getHotspotRogerBeepPattern, playLocalRogerBeep, getRogerBeepDurationMs, formatTotDuration, openTotConfigModal, closeTotConfigModal } from './tot.js?v=2.9.542';
 import { triggerHaptic } from '../core/haptic.js?v=2.9.711';
@@ -889,6 +889,16 @@ window.triggerAslTxReadyHaptic = function(hotspotId) {
     // Если шла или начиналась передача от первого тапа — тихо отменяем её без Roger Beep
     if (window.isPttPressed || isTransmissionStarting) {
       stopTransmission({ silentCancel: true });
+    }
+
+    if (window.isDemoMode) {
+      if (typeof window.showToast === "function") {
+        window.showToast(
+          window.t ? window.t("ptt.demo_denied_toast", {}, "🎧 Демо-режим: передача отключена (только приём)") : "🎧 Демо-режим: передача отключена (только приём)",
+          2500
+        );
+      }
+      return false;
     }
 
     if (window.isSwl) {

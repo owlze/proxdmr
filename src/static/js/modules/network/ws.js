@@ -16,8 +16,8 @@ import {
   setWsReconnectTimer,
   clearWsReconnectTimer
 } from './watchdog.js?v=2.9.765';
-import { getVuState, ensureVuMeterLoop, updateHotspotVuMeter } from '../audio/dsp.js?v=2.9.783';
-import { getHotspotMute, getHotspotTsAudioMode, syncAllSlotMutesToServer, updateCardRecUI, updateAllHotspotRecUI } from '../audio/routing.js?v=2.9.792';
+import { getVuState, ensureVuMeterLoop, updateHotspotVuMeter } from '../audio/dsp.js?v=2.9.842';
+import { getHotspotMute, getHotspotTsAudioMode, syncAllSlotMutesToServer, updateCardRecUI, updateAllHotspotRecUI } from '../audio/routing.js?v=2.9.841';
 import {
   handleCallTranscription,
   handlePipelineStage,
@@ -28,10 +28,10 @@ import {
   syncAllTranscribeSlotsToServer,
   disableAllTranscribe,
   disableHotspotTranscribe
-} from '../dmr/transcriber.js?v=2.9.821';
-import { renderTranscriptionSummary } from '../dmr/transcription.js?v=2.9.787';
+} from '../dmr/transcriber.js?v=2.9.841';
+import { renderTranscriptionSummary } from '../dmr/transcription.js?v=2.9.830';
 import { renderQuickMemButtons } from '../dmr/quick-assign.js?v=2.9.787';
-import { hydrateServerCollections } from '../settings/sync.js?v=2.9.826';
+import { hydrateServerCollections } from '../settings/sync.js?v=2.9.841';
 import { updateApkUpdateUI } from '../core/updater.js?v=2.9.711';
 import { setHapticEnabled, setHapticDuration } from '../core/haptic.js?v=2.9.711';
 
@@ -3524,6 +3524,21 @@ export function handleServerMessage(msg) {
           if (msg.hotspot.auto_record !== undefined) {
             try { localStorage.setItem(`proxdmr_autorec_${resolvedTarget}`, msg.hotspot.auto_record ? "1" : "0"); } catch (_) {}
           }
+          if (msg.hotspot.show_server_load_indicator !== undefined) {
+            const hsLoadOn = Boolean(msg.hotspot.show_server_load_indicator);
+            const cardEl = document.querySelector(`.radio-container[data-hotspot-id="${hsObj.id}"]`);
+            if (cardEl) {
+              cardEl.classList.toggle("hide-hs-server-load", !hsLoadOn);
+            }
+            const curEditIdEl = document.getElementById("editHsId");
+            const editHsShowLoadEl = document.getElementById("editHsShowServerLoad");
+            if (curEditIdEl && curEditIdEl.value === hsObj.id && editHsShowLoadEl) {
+              editHsShowLoadEl.checked = hsLoadOn;
+            }
+            if (hsLoadOn && typeof window !== "undefined" && window._lastServerCpuMetrics) {
+              window.requestAnimationFrame(() => updateServerCpuIndicator(window._lastServerCpuMetrics));
+            }
+          }
           updateAllHotspotRecUI();
           if (typeof window.refreshAllCardsBmBanner === "function") {
             window.refreshAllCardsBmBanner();
@@ -3649,8 +3664,36 @@ export function handleServerMessage(msg) {
           if (optAutoMax) optAutoMax.value = mSpd.toFixed(2);
           if (optAutoMaxVal) optAutoMaxVal.textContent = txt;
         }
-        if (msg.tts_ducking_level !== undefined) window.transcriberSettings.tts_ducking_level = msg.tts_ducking_level;
-        if (msg.tts_pause_ducking_level !== undefined) window.transcriberSettings.tts_pause_ducking_level = msg.tts_pause_ducking_level;
+        if (msg.tts_ducking_level !== undefined) {
+          const rawD = Number(msg.tts_ducking_level);
+          const normD = Number.isFinite(rawD) ? Math.max(0.0, Math.min(0.25, rawD > 1.0 ? rawD / 100.0 : rawD)) : 0.03;
+          const dPct = Math.round(normD * 100);
+          window.transcriberSettings.tts_ducking_level = dPct / 100.0;
+          const duckMuteTxt = window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)";
+          const optD = document.getElementById("optTtsDucking");
+          const optDVal = document.getElementById("optTtsDuckingVal");
+          if (optD) optD.value = String(dPct);
+          if (optDVal) optDVal.textContent = dPct === 0 ? duckMuteTxt : `${dPct}%`;
+          const qD = document.getElementById("ttsQuickDucking");
+          const qDVal = document.getElementById("ttsQuickDuckingVal");
+          if (qD) qD.value = String(dPct);
+          if (qDVal) qDVal.textContent = dPct === 0 ? duckMuteTxt : `${dPct}%`;
+        }
+        if (msg.tts_pause_ducking_level !== undefined) {
+          const rawP = Number(msg.tts_pause_ducking_level);
+          const normP = Number.isFinite(rawP) ? Math.max(0.0, Math.min(0.25, rawP > 1.0 ? rawP / 100.0 : rawP)) : 0.13;
+          const pPct = Math.round(normP * 100);
+          window.transcriberSettings.tts_pause_ducking_level = pPct / 100.0;
+          const duckMuteTxt = window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)";
+          const optP = document.getElementById("optTtsPauseDucking");
+          const optPVal = document.getElementById("optTtsPauseDuckingVal");
+          if (optP) optP.value = String(pPct);
+          if (optPVal) optPVal.textContent = pPct === 0 ? duckMuteTxt : `${pPct}%`;
+          const qP = document.getElementById("ttsQuickPauseDucking");
+          const qPVal = document.getElementById("ttsQuickPauseDuckingVal");
+          if (qP) qP.value = String(pPct);
+          if (qPVal) qPVal.textContent = pPct === 0 ? duckMuteTxt : `${pPct}%`;
+        }
         if (msg.tts_mute_others !== undefined) {
           window.transcriberSettings.tts_mute_others = msg.tts_mute_others;
           const optMute = document.getElementById("optTtsMuteOthers");
@@ -4177,25 +4220,42 @@ function getSysMetricColor(pct, baseColor) {
   return baseColor;
 }
 
-function updateSegmentedBar(barEl, pct, baseColor) {
-  if (!barEl) return;
-  const segs = barEl.querySelectorAll(".sys-seg");
-  const total = segs.length || SYS_BAR_SEGMENTS;
-  const clamped = Math.max(0, Math.min(100, pct));
-  const litCount = (clamped > 0) ? Math.max(1, Math.min(total, Math.round((clamped / 100) * total))) : 0;
-  for (let i = 0; i < segs.length; i++) {
-    const seg = segs[i];
-    if (i < litCount) {
-      let col = baseColor;
-      if (clamped > 95 && i === total - 1) {
-        col = SYS_COLOR_CRIT;
-      } else if (clamped >= 85 && i >= total - 2) {
-        col = SYS_COLOR_WARN;
-      }
-      seg.style.backgroundColor = col;
-    } else {
-      seg.style.backgroundColor = "";
-    }
+function _hexToRgba(hexStr, alpha = 0.48) {
+  const s = String(hexStr || "").trim().replace(/^#/, "");
+  if (s.length !== 6) return `rgba(148, 163, 184, ${alpha})`;
+  const r = parseInt(s.slice(0, 2), 16);
+  const g = parseInt(s.slice(2, 4), 16);
+  const b = parseInt(s.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(148, 163, 184, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function updateSysMetricBadges(btn, cpuRounded, ramRounded, cpuBaseColor, ramBaseColor) {
+  if (!btn) return;
+  const chartWrap = btn.querySelector(".sys-chart-wrap");
+  if (!chartWrap) return;
+  let badgesWrap = chartWrap.querySelector(".sys-metrics-badges");
+  if (!badgesWrap) {
+    badgesWrap = document.createElement("span");
+    badgesWrap.className = "sys-metrics-badges";
+    badgesWrap.innerHTML = `<span class="sys-metric-badge sys-badge-cpu">CPU:0%</span><span class="sys-metric-badge sys-badge-ram">RAM:0%</span>`;
+    chartWrap.insertBefore(badgesWrap, chartWrap.firstChild);
+  }
+  const cpuBadge = badgesWrap.querySelector(".sys-badge-cpu");
+  const ramBadge = badgesWrap.querySelector(".sys-badge-ram");
+  const cpuCol = getSysMetricColor(cpuRounded, cpuBaseColor);
+  const ramCol = getSysMetricColor(ramRounded, ramBaseColor);
+  if (cpuBadge) {
+    cpuBadge.textContent = `CPU:${cpuRounded}%`;
+    cpuBadge.style.color = cpuCol;
+    cpuBadge.style.borderColor = _hexToRgba(cpuCol, 0.48);
+  }
+  if (ramBadge) {
+    ramBadge.textContent = `RAM:${ramRounded}%`;
+    ramBadge.style.color = ramCol;
+    ramBadge.style.borderColor = _hexToRgba(ramCol, 0.48);
   }
 }
 
@@ -4262,6 +4322,7 @@ function renderServerMetricsChart(btn, history, nowSec, curCpu, curRam) {
   const cpuColor = chartCfg.cpu_color;
   const scalePx = chartCfg.scale_px;
   const scaleSec = chartCfg.scale_sec;
+  updateSysMetricBadges(btn, Math.round(Number(curCpu) || 0), Math.round(Number(curRam) || 0), cpuColor, ramColor);
 
   const chartWrap = btn.querySelector(".sys-chart-wrap");
   const rectW = chartWrap ? Math.round(chartWrap.getBoundingClientRect().width) : 0;
@@ -4414,8 +4475,7 @@ export function updateServerCpuIndicator(metrics) {
     btn.setAttribute("aria-label", tip);
     btn.dataset.cpu = String(cpuRounded);
     btn.dataset.ram = String(ramRounded);
-    updateSegmentedBar(btn.querySelector(".sys-bar-ram"), ram, chartCfg.ram_color);
-    updateSegmentedBar(btn.querySelector(".sys-bar-cpu"), cpu, chartCfg.cpu_color);
+    updateSysMetricBadges(btn, cpuRounded, ramRounded, chartCfg.cpu_color, chartCfg.ram_color);
     renderServerMetricsChart(btn, hist, nowSec, cpu, ram);
   });
 }
@@ -4489,10 +4549,10 @@ export function setShowServerLoadIndicatorEnabled(enabled, syncServer = true) {
     }
   } catch (_) {}
   if (typeof document !== "undefined") {
-    const chk = document.getElementById("optShowServerLoad");
-    if (chk) chk.checked = boolVal;
     const chkApp = document.getElementById("optShowServerLoadAppearance");
     if (chkApp) chkApp.checked = boolVal;
+    const hsGlobalHint = document.getElementById("editHsShowServerLoadGlobalHint");
+    if (hsGlobalHint) hsGlobalHint.style.display = boolVal ? "none" : "block";
   }
   applyServerLoadIndicatorVisibility(boolVal);
   if (syncServer) {

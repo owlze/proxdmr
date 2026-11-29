@@ -37,20 +37,25 @@ import { showToast } from '../core/toast.js?v=2.9.699';
   let syncThemeBgTabs = null;
   let syncToolbarBgTabs = null;
   let syncTsColorsTabs = null;
+  let syncUiActiveColorTabs = null;
   let _commitBgFn = null;
   let _revertBgFn = null;
   let _commitToolbarBgFn = null;
   let _revertToolbarBgFn = null;
   let _commitTsColorsFn = null;
   let _revertTsColorsFn = null;
+  let _commitUiActiveColorFn = null;
+  let _revertUiActiveColorFn = null;
 
   function getTheme() {
     return currentTheme;
   }
 
   function applyThemeUI(theme) {
+    document.documentElement.removeAttribute("data-ui-ctrl-style");
     document.documentElement.setAttribute("data-theme", theme);
-    if (theme === "light") {
+    const isDark = theme !== "light";
+    if (!isDark) {
       document.documentElement.classList.add("theme-light");
     } else {
       document.documentElement.classList.remove("theme-light");
@@ -58,11 +63,13 @@ import { showToast } from '../core/toast.js?v=2.9.699';
 
     const btns = document.querySelectorAll("#themeToggleBtn, .theme-toggle-btn");
     btns.forEach(btn => {
+      btn.classList.toggle("is-dark", isDark);
+      btn.setAttribute("aria-pressed", isDark ? "true" : "false");
       const moon = btn.querySelector(".icon-moon");
       const sun = btn.querySelector(".icon-sun");
       if (moon && sun) {
-        moon.style.display = (theme === "light") ? "none" : "block";
-        sun.style.display = (theme === "light") ? "block" : "none";
+        moon.style.display = !isDark ? "none" : "block";
+        sun.style.display = !isDark ? "block" : "none";
       }
     });
     if (typeof window !== "undefined" && typeof window.syncToolbarLogoContrast === "function") {
@@ -78,13 +85,16 @@ import { showToast } from '../core/toast.js?v=2.9.699';
     setLocalUserItem("theme", theme);
     applyThemeUI(theme);
 
-    // Apply the wallpaper, toolbar gradient and hotspot TS gradients saved for this theme
+    // Apply the wallpaper, toolbar gradient, hotspot TS gradients and active UI controls color saved for this theme
     applyBackgroundForActiveTheme();
     if (typeof window.applyToolbarBgForActiveTheme === "function") {
       window.applyToolbarBgForActiveTheme();
     }
     if (typeof window.applyHotspotTsColorsForActiveTheme === "function") {
       window.applyHotspotTsColorsForActiveTheme();
+    }
+    if (typeof window.applyUiActiveColorForActiveTheme === "function") {
+      window.applyUiActiveColorForActiveTheme();
     }
 
     // Align Appearance subblock theme switchers
@@ -96,6 +106,9 @@ import { showToast } from '../core/toast.js?v=2.9.699';
     }
     if (typeof syncTsColorsTabs === "function") {
       syncTsColorsTabs(theme);
+    }
+    if (typeof syncUiActiveColorTabs === "function") {
+      syncUiActiveColorTabs(theme);
     }
 
     // Persist theme to server only when user explicitly changed it
@@ -697,8 +710,8 @@ import { showToast } from '../core/toast.js?v=2.9.699';
       }
     }
 
-    const saved = parseInt(getLocalUserItem("border_radius", "5"), 10);
-    applyRadius(isNaN(saved) ? 5 : saved, false);
+    const saved = parseInt(getLocalUserItem("border_radius", "3"), 10);
+    applyRadius(isNaN(saved) ? 3 : saved, false);
 
     if (slider) {
       slider.addEventListener("input", (e) => {
@@ -792,6 +805,7 @@ import { showToast } from '../core/toast.js?v=2.9.699';
     _wireCollapsibleToggle("hotspotTsColorsFrame", "hotspotTsColorsToggle");
     _wireCollapsibleToggle("mobileHsDividerFrame", "mobileHsDividerToggle");
     _wireCollapsibleToggle("chartsSettingsFrame", "chartsSettingsToggle");
+    _wireCollapsibleToggle("uiActiveColorFrame", "uiActiveColorToggle");
   }
 
   function initSettingsTabHints() {
@@ -1059,6 +1073,9 @@ import { showToast } from '../core/toast.js?v=2.9.699';
       renderToolbarBgEditorForTheme(currentEditingToolbarTheme);
       if (typeof window.syncMobileHsDividerFromStorage === "function") {
         window.syncMobileHsDividerFromStorage();
+      }
+      if (typeof window.applyUiActiveColorForActiveTheme === "function") {
+        window.applyUiActiveColorForActiveTheme();
       }
     }
 
@@ -1542,11 +1559,188 @@ import { showToast } from '../core/toast.js?v=2.9.699';
     window.syncMobileHsDividerFromStorage = syncMobileHsDividerFromStorage;
   }
 
+  const DEFAULT_UI_ACTIVE_COLOR = "#0066ff";
+
+  function _uiActiveHexToRgba(hex, alpha) {
+    const clean = _normalizeHexColor(hex, DEFAULT_UI_ACTIVE_COLOR).replace("#", "");
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function getUiActiveColorConfigForTheme(theme) {
+    const target = (theme === "light") ? "light" : "dark";
+    const storageKey = target === "light" ? "ui_active_color_light" : "ui_active_color_dark";
+    return {
+      theme: target,
+      key: storageKey,
+      defColor: DEFAULT_UI_ACTIVE_COLOR,
+      color: _normalizeHexColor(getLocalUserItem(storageKey, DEFAULT_UI_ACTIVE_COLOR), DEFAULT_UI_ACTIVE_COLOR)
+    };
+  }
+
+  function initUiActiveColorSettings() {
+    const frame = document.getElementById("uiActiveColorFrame");
+    const tabDark = document.getElementById("uiActiveColorTabDark");
+    const tabLight = document.getElementById("uiActiveColorTabLight");
+    const groupEl = document.getElementById("uiActiveColorGroup");
+    const editingLbl = document.getElementById("uiActiveColorEditingLabel");
+    const picker = document.getElementById("optUiActiveColorPicker");
+    const swatch = document.getElementById("uiActiveColorSwatch");
+    const hexEl = document.getElementById("uiActiveColorHex");
+    const btnReset = document.getElementById("btnResetUiActiveColor");
+
+    let currentEditingTheme = (currentTheme === "light") ? "light" : "dark";
+    let _hasUnsaved = false;
+    const _draft = { dark: null, light: null };
+
+    function _getEffectiveConfig(theme) {
+      const target = (theme === "light") ? "light" : "dark";
+      const saved = getUiActiveColorConfigForTheme(target);
+      if (_hasUnsaved && _draft[target]) {
+        return { ...saved, color: _draft[target] };
+      }
+      return saved;
+    }
+
+    function _resetDraft() {
+      _hasUnsaved = false;
+      _draft.dark = null;
+      _draft.light = null;
+    }
+
+    function renderEditorForTheme(targetTheme) {
+      currentEditingTheme = (targetTheme === "light") ? "light" : "dark";
+      if (tabDark && tabLight) {
+        tabDark.classList.toggle("active", currentEditingTheme === "dark");
+        tabLight.classList.toggle("active", currentEditingTheme === "light");
+      }
+      if (groupEl) {
+        groupEl.classList.toggle("is-active-theme", currentEditingTheme === ((currentTheme === "light") ? "light" : "dark"));
+      }
+      if (editingLbl) {
+        const isLight = currentEditingTheme === "light";
+        const lblKey = isLight ? "general.bg_tab_light" : "general.bg_tab_dark";
+        const lblDef = isLight ? "Светлая тема" : "Тёмная тема";
+        const lblText = (typeof window !== "undefined" && typeof window.t === "function") ? window.t(lblKey, {}, lblDef) : lblDef;
+        editingLbl.innerHTML = `<span>${isLight ? "☀️" : "🌙"}</span> <span data-i18n="${lblKey}">${lblText}</span>`;
+      }
+      const cfg = _getEffectiveConfig(currentEditingTheme);
+      const normColor = _normalizeHexColor(cfg.color, cfg.defColor);
+      if (picker && picker.value.toLowerCase() !== normColor) picker.value = normColor;
+      if (swatch) swatch.style.backgroundColor = normColor;
+      if (hexEl) hexEl.textContent = normColor.toUpperCase();
+    }
+
+    function applyUiActiveColorForTheme(theme, colorVal, save = true) {
+      const target = (theme === "light") ? "light" : "dark";
+      const cfg = getUiActiveColorConfigForTheme(target);
+      const normColor = _normalizeHexColor(colorVal !== undefined && colorVal !== null ? colorVal : cfg.color, cfg.defColor);
+
+      if (save) {
+        setLocalUserItem(cfg.key, normColor);
+        if (window.scheduleSyncClientSettings) window.scheduleSyncClientSettings();
+      }
+
+      const active = (currentTheme === "light") ? "light" : "dark";
+      if (target === active) {
+        const glowAlpha = active === "light" ? 0.36 : 0.42;
+        document.documentElement.style.setProperty("--ui-active-color", normColor);
+        document.documentElement.style.setProperty("--ui-active-color-glow", _uiActiveHexToRgba(normColor, glowAlpha));
+      }
+      if (target === currentEditingTheme) {
+        renderEditorForTheme(currentEditingTheme);
+      }
+    }
+
+    function applyUiActiveColorForActiveTheme() {
+      const darkCfg = _getEffectiveConfig("dark");
+      const lightCfg = _getEffectiveConfig("light");
+      applyUiActiveColorForTheme("dark", darkCfg.color, false);
+      applyUiActiveColorForTheme("light", lightCfg.color, false);
+      renderEditorForTheme(currentEditingTheme);
+    }
+
+    syncUiActiveColorTabs = function (theme) {
+      renderEditorForTheme((theme === "light") ? "light" : "dark");
+    };
+
+    [tabDark, tabLight].forEach((tab) => {
+      if (tab && !tab._wiredUiActiveTab) {
+        tab._wiredUiActiveTab = true;
+        tab.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (frame && frame.classList.contains("collapsed")) {
+            frame.classList.remove("collapsed");
+          }
+          renderEditorForTheme(tab.dataset.themeTarget || "dark");
+        });
+      }
+    });
+
+    if (picker && !picker._wiredUiActivePicker) {
+      picker._wiredUiActivePicker = true;
+      const onColorInput = (e) => {
+        const tKey = currentEditingTheme;
+        const norm = _normalizeHexColor(e.target.value, DEFAULT_UI_ACTIVE_COLOR);
+        _hasUnsaved = true;
+        _draft[tKey] = norm;
+        applyUiActiveColorForTheme(tKey, norm, false);
+        if (typeof window.setSettingsTabDirty === "function") {
+          window.setSettingsTabDirty("tab-appearance", true);
+        }
+      };
+      picker.addEventListener("input", onColorInput);
+      picker.addEventListener("change", onColorInput);
+    }
+
+    if (btnReset && !btnReset._wiredUiActiveReset) {
+      btnReset._wiredUiActiveReset = true;
+      btnReset.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const tKey = currentEditingTheme;
+        _hasUnsaved = true;
+        _draft[tKey] = DEFAULT_UI_ACTIVE_COLOR;
+        applyUiActiveColorForTheme(tKey, DEFAULT_UI_ACTIVE_COLOR, false);
+        if (typeof window.setSettingsTabDirty === "function") {
+          window.setSettingsTabDirty("tab-appearance", true);
+        }
+      });
+    }
+
+    applyUiActiveColorForActiveTheme();
+
+    function commitPendingUiActiveColorSettings() {
+      if (!_hasUnsaved) return false;
+      ["dark", "light"].forEach((themeKey) => {
+        if (_draft[themeKey]) {
+          applyUiActiveColorForTheme(themeKey, _draft[themeKey], true);
+        }
+      });
+      _resetDraft();
+      return true;
+    }
+
+    function revertUnsavedUiActiveColorSettings() {
+      if (!_hasUnsaved) return false;
+      _resetDraft();
+      applyUiActiveColorForActiveTheme();
+      return true;
+    }
+
+    _commitUiActiveColorFn = commitPendingUiActiveColorSettings;
+    _revertUiActiveColorFn = revertUnsavedUiActiveColorSettings;
+
+    window.applyUiActiveColorForActiveTheme = applyUiActiveColorForActiveTheme;
+  }
+
   function commitPendingThemeSettings() {
     let committed = false;
     if (typeof _commitBgFn === "function" && _commitBgFn()) committed = true;
     if (typeof _commitToolbarBgFn === "function" && _commitToolbarBgFn()) committed = true;
     if (typeof _commitTsColorsFn === "function" && _commitTsColorsFn()) committed = true;
+    if (typeof _commitUiActiveColorFn === "function" && _commitUiActiveColorFn()) committed = true;
     return committed;
   }
 
@@ -1564,6 +1758,7 @@ import { showToast } from '../core/toast.js?v=2.9.699';
     if (typeof _revertBgFn === "function" && _revertBgFn()) reverted = true;
     if (typeof _revertToolbarBgFn === "function" && _revertToolbarBgFn()) reverted = true;
     if (typeof _revertTsColorsFn === "function" && _revertTsColorsFn()) reverted = true;
+    if (typeof _revertUiActiveColorFn === "function" && _revertUiActiveColorFn()) reverted = true;
     if (reverted && typeof window !== "undefined" && typeof window.clearSettingsTabDirty === "function") {
       window.clearSettingsTabDirty("tab-appearance");
     }
@@ -1594,6 +1789,7 @@ import { showToast } from '../core/toast.js?v=2.9.699';
   initToolbarBgSettings();
   initHotspotTsColorsSettings();
   initMobileHsDividerSettings();
+  initUiActiveColorSettings();
   initSettingsModalThemeRollbackWatcher();
   window.getTheme = getTheme;
   window.setTheme = setTheme;
@@ -1609,9 +1805,11 @@ import { showToast } from '../core/toast.js?v=2.9.699';
   window.initToolbarBgSettings = initToolbarBgSettings;
   window.initHotspotTsColorsSettings = initHotspotTsColorsSettings;
   window.initMobileHsDividerSettings = initMobileHsDividerSettings;
+  window.initUiActiveColorSettings = initUiActiveColorSettings;
   window.syncThemeBgTabs = syncThemeBgTabs;
   window.syncToolbarBgTabs = syncToolbarBgTabs;
   window.syncTsColorsTabs = syncTsColorsTabs;
+  window.syncUiActiveColorTabs = syncUiActiveColorTabs;
   window.commitPendingThemeSettings = commitPendingThemeSettings;
   window.revertUnsavedThemeSettings = revertUnsavedThemeSettings;
 

@@ -5,7 +5,7 @@
  */
 
 import { resolveHotspotId } from "../network/ping-sparklines.js?v=2.9.826";
-import { updateSlotLangBadge } from "../dmr/transcriber.js?v=2.9.821";
+import { updateSlotLangBadge } from "../dmr/transcriber.js?v=2.9.841";
 
 let clientSettingsSyncTimer = null;
 let lastClientSettingsPushAt = 0;

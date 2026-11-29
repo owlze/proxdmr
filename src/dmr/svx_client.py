@@ -764,9 +764,11 @@ class SVXClient:
 
     def select_tg(self, new_tg: int):
         self.selected_tg = int(new_tg)
-        if self.proto_major >= 2 and self.writer and not self.writer.is_closing():
+        is_tcp_open = bool(self.writer and not self.writer.is_closing() and self.state in ("ONLINE", "RX", "TX"))
+        if self.proto_major >= 2 and is_tcp_open:
             asyncio.create_task(self._send_tcp_msg(MSG_SELECT_TG, struct.pack(">I", self.selected_tg & 0xFFFFFFFF)))
-        self._set_state("ONLINE", f"{self.server_name} TG {self.selected_tg}")
+        if is_tcp_open:
+            self._set_state("ONLINE", f"{self.server_name} TG {self.selected_tg}")
 
     def set_monitor_tgs(self, tgs: List[int]):
         self.monitor_tgs = set(tgs)
@@ -866,11 +868,28 @@ class SVXClientAdapter:
 
         self._active_caller = ""
         self._current_call_id = ""
+        self._call_start_ts: float = 0.0
+        self._is_manual_disconnect = False
+
+    @property
+    def is_connected(self) -> bool:
+        return self.client.state in ("ONLINE", "RX", "TX")
+
+    @property
+    def network_label(self) -> str:
+        return "SVX"
 
     async def connect(self, force: bool = False) -> bool:
+        if force:
+            self._is_manual_disconnect = False
+        elif self._is_manual_disconnect:
+            return False
+        if not str(getattr(self.client, "host", "") or "").strip():
+            return False
         return await self.client.connect(force=force)
 
     async def disconnect(self, is_retry: bool = False, **kwargs):
+        self._is_manual_disconnect = not is_retry
         self.client.disconnect(is_retry=is_retry)
 
     def retarget(self, host: str, port: int, auth_key: str, server_name: str = "", tg: Optional[int] = None):
@@ -897,6 +916,12 @@ class SVXClientAdapter:
         self.client.stop_tx()
 
     def _on_state_change(self, state: str, state_text: str):
+        try:
+            from dmr.homebrew import BMState
+        except ImportError:
+            from src.dmr.homebrew import BMState
+        mapped = BMState.ONLINE if state in ("ONLINE", "RX", "TX") else (BMState.CONNECTING if state == "CONNECTING" else BMState.DISCONNECTED)
+        self.manager._on_client_status(self.hotspot_id, mapped, state_text, user_id=self.user_id)
         self.manager._notify_async({
             "type": "hotspot_updated",
             "hotspot_id": self.hotspot_id,
@@ -907,50 +932,151 @@ class SVXClientAdapter:
         }, user_id=self.user_id)
 
     def _on_proc_step(self, step_id: str, label: str, icon: str, desc: str):
+        tone_map = {"info": "neutral", "success": "success", "warning": "warning", "error": "danger"}
+        state_val = "done" if icon == "success" else ("error" if icon == "error" else "active")
         self.manager._notify_async({
             "type": "svx_proc_step",
             "hotspot_id": self.hotspot_id,
+            "code": step_id,
             "step_id": step_id,
+            "text": label,
             "label": label,
+            "tone": tone_map.get(icon, "neutral"),
             "icon": icon,
+            "state": state_val,
             "desc": desc,
             "user_id": self.user_id,
         }, user_id=self.user_id)
 
     def _on_carrier_change(self, is_carrier: bool, meta: dict):
-        caller = meta.get("caller", "")
-        tg = meta.get("tg", 0)
+        now = time.time()
+        rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
+        caller = str(meta.get("caller") or self._active_caller or "UNKNOWN").strip().upper()
+        tg = int(meta.get("tg") if meta.get("tg") is not None else (self.client.current_rx_tg or self.client.selected_tg or 1))
+        dst_name = f"TG {tg}"
+        uid = self.user_id if self.user_id is not None else 1
+
+        active_calls = self.manager._get_user_active_calls(uid)
+        call_history = self.manager._get_user_call_history(uid)
+        call_key = f"{self.hotspot_id}_1"
+
         if is_carrier:
+            self._call_start_ts = now
+            call_id = f"svx_{int(now * 1000)}_{self.hotspot_id}"
+            self._current_call_id = call_id
             self._active_caller = caller
-            self._current_call_id = f"svx_{self.hotspot_id}_{int(time.time()*1000)}"
+
+            if rt and hasattr(rt, "ts1"):
+                rt.ts1.active = True
+                rt.ts1.src_id = 0
+                rt.ts1.src_callsign = caller
+                rt.ts1.src_name = ""
+                rt.ts1.talker_alias = dst_name
+                rt.ts1.dst_id = tg
+                rt.ts1.last_seen = now
+
+            try:
+                from dmr.manager import CallLogEntry
+            except ImportError:
+                from src.dmr.manager import CallLogEntry
+            new_call = CallLogEntry(
+                id=call_id,
+                timestamp=now,
+                hotspot_id=self.hotspot_id,
+                slot=1,
+                src_id=0,
+                src_callsign=caller,
+                src_name="",
+                talker_alias=dst_name,
+                dst_id=tg,
+                dst_name=dst_name,
+                call_type="GROUP",
+                active=True,
+                is_tx=False,
+                network_type="svx",
+                source_type="VoIP",
+                user_id=uid,
+            )
+            active_calls[call_key] = new_call
+            call_history.insert(0, new_call)
+            self.manager.prune_calls(user_id=uid)
+
+            self.manager._notify_async({
+                "type": "dmr_activity",
+                "hotspot_id": self.hotspot_id,
+                "slot": 1,
+                "active": True,
+                "is_tx": False,
+                "src_id": 0,
+                "src_callsign": caller,
+                "caller_display": caller,
+                "dst_id": tg,
+                "dst_name": dst_name,
+                "call_type": "GROUP",
+                "call_id": call_id,
+                "network_type": "svx",
+                "source_type": "VoIP",
+                "call_entry": new_call.to_dict(),
+                "user_id": uid,
+            }, user_id=uid)
         else:
+            if rt and hasattr(rt, "ts1"):
+                rt.ts1.active = False
+
+            prev_call = active_calls.pop(call_key, None)
+            call_id = prev_call.id if prev_call else (self._current_call_id or f"svx_{int(now * 1000)}_{self.hotspot_id}")
+            duration = max(0.5, round(now - (prev_call.timestamp if prev_call else (self._call_start_ts or now)), 1))
+            if prev_call:
+                prev_call.active = False
+                prev_call.duration = duration
+                self.manager._history_dirty.add(uid)
+                self.manager._save_calls_history(uid)
+
+            if self.manager.transcriber and hasattr(self.manager.transcriber, "is_slot_enabled") and self.manager.transcriber.is_slot_enabled(self.hotspot_id, 1):
+                try:
+                    self.manager.transcriber.on_call_ended(self.hotspot_id, 1, call_id=call_id)
+                except Exception:
+                    pass
+            if hasattr(self.manager, "recorder") and self.manager.recorder:
+                try:
+                    self.manager.recorder.on_rx_call_ended(self.hotspot_id, 1, call_id=call_id)
+                except Exception:
+                    pass
+
+            self.manager._notify_async({
+                "type": "dmr_activity",
+                "hotspot_id": self.hotspot_id,
+                "slot": 1,
+                "active": False,
+                "is_tx": False,
+                "src_id": 0,
+                "src_callsign": caller,
+                "dst_id": tg,
+                "dst_name": dst_name,
+                "call_id": call_id,
+                "duration": duration,
+                "network_type": "svx",
+                "user_id": uid,
+            }, user_id=uid)
+
             self._active_caller = ""
             self._current_call_id = ""
 
-        if not is_carrier and caller:
-            self.manager._record_last_heard(
-                slot=1,
-                src_id=0,
-                dst_id=tg,
-                call_type="Group",
-                src_callsign=caller,
-                dst_name=f"TG {tg}",
-                network="svx",
-                hotspot_id=self.hotspot_id,
-                user_id=self.user_id
-            )
-
         self.manager._notify_async({
-            "type": "carrier_event",
+            "type": "svx_carrier",
             "hotspot_id": self.hotspot_id,
             "carrier": is_carrier,
             "is_rx": is_carrier,
             "caller": caller,
+            "current_talker": caller if is_carrier else "",
+            "tg": tg,
+            "connected_nodes_count": len(self.client.connected_nodes),
+            "rx_only": self.client.rx_only,
             "slot": 1,
             "network": "svx",
             "meta": meta,
-            "user_id": self.user_id,
-        }, user_id=self.user_id)
+            "user_id": uid,
+        }, user_id=uid)
 
     def _on_rx_audio(self, pcm16: bytes, rms: float, caller: str, room: str):
         rt = self.manager.get_runtime(self.user_id, self.hotspot_id)

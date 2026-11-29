@@ -39,7 +39,7 @@
   <link rel="shortcut icon" href="/static/favicon.ico">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/img/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.json">
-  <link rel="stylesheet" href="/static/css/style.css?v=2.9.828">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.9.850">
   <script>
     window.CACHE_VERSION = "2.9.528";
     window.isFirstRun = {{ 'true' if is_first_run else 'false' }};
@@ -160,7 +160,7 @@
         document.documentElement.style.backgroundSize = _savedScale + "px " + _savedScale + "px";
         document.documentElement.style.backgroundAttachment = "fixed";
       }
-      var _savedRadius = (window.currentUserId ? localStorage.getItem(_uKey + "border_radius") : null) || localStorage.getItem("proxdmr_border_radius") || "0";
+      var _savedRadius = (window.currentUserId ? localStorage.getItem(_uKey + "border_radius") : null) || localStorage.getItem("proxdmr_border_radius") || "3";
       document.documentElement.style.setProperty("--app-border-radius", _savedRadius + "px");
       var _tbKeyTop = (_savedTheme === "light") ? "toolbar_bg_top_light" : "toolbar_bg_top";
       var _tbKeyBottom = (_savedTheme === "light") ? "toolbar_bg_bottom_light" : "toolbar_bg_bottom";
@@ -591,7 +591,7 @@
       </div>
 
       <div class="radios-grid" id="radiosGrid">
-        <div class="radio-container active-hotspot card-net-bm" id="radioContainer" data-hotspot-id="default" data-network-type="bm">
+        <div class="radio-container active-hotspot card-net-bm{% if cfg and cfg.show_server_load_indicator is defined and not cfg.show_server_load_indicator %} hide-hs-server-load{% endif %}" id="radioContainer" data-hotspot-id="default" data-network-type="bm">
           <!-- Top Header -->
           <header class="radio-header">
             <!-- Line 1: Collapse Chevron, Hotspot Name, Network Badge, Process Indicators -->
@@ -612,13 +612,13 @@
               <button type="button" id="headerOfflineTranscribeBtn" class="header-transcribe-btn btn-hs-transcribe transcribe-off" data-hotspot-id="default" title="Офлайн-транскрибация записей (Google AI)" aria-label="Офлайн-транскрибация" data-i18n-title="recordings.offline_transcribe_title" data-i18n-aria-label="recordings.offline_transcribe_title" style="display: none;">
                 <span class="transcribe-letter">t</span>
               </button>
-              <!-- Server RAM/CPU Segmented Bars + 5-min Trend Chart -->
+              <!-- Server CPU/RAM Realtime Badges + 5-min Trend Chart -->
               <button type="button" class="header-cpu-btn cpu-low" title="Загрузка CPU сервера" aria-label="Загрузка CPU сервера" data-i18n-title="header.cpu_indicator_default" data-i18n-aria-label="header.cpu_indicator_default">
-                <span class="sys-bars" aria-hidden="true">
-                  <span class="sys-bar sys-bar-ram"><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i></span>
-                  <span class="sys-bar sys-bar-cpu"><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i></span>
-                </span>
                 <span class="sys-chart-wrap" aria-hidden="true">
+                  <span class="sys-metrics-badges">
+                    <span class="sys-metric-badge sys-badge-cpu">CPU:0%</span>
+                    <span class="sys-metric-badge sys-badge-ram">RAM:0%</span>
+                  </span>
                   <svg class="sys-sparkline" viewBox="0 0 62 24" preserveAspectRatio="none">
                     <defs></defs>
                     <line class="sys-thresh-warn" x1="0" y1="4.475" x2="62" y2="4.475"></line>
@@ -1388,13 +1388,13 @@
             <span class="transcribe-letter">t</span>
           </button>
 
-          <!-- Server RAM/CPU Segmented Bars + 5-min Trend Chart -->
+          <!-- Server CPU/RAM Realtime Badges + 5-min Trend Chart -->
           <button type="button" class="header-cpu-btn cpu-low" title="Загрузка CPU сервера" aria-label="Загрузка CPU сервера" data-i18n-title="header.cpu_indicator_default" data-i18n-aria-label="header.cpu_indicator_default">
-            <span class="sys-bars" aria-hidden="true">
-              <span class="sys-bar sys-bar-ram"><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i></span>
-              <span class="sys-bar sys-bar-cpu"><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i><i class="sys-seg"></i></span>
-            </span>
             <span class="sys-chart-wrap" aria-hidden="true">
+              <span class="sys-metrics-badges">
+                <span class="sys-metric-badge sys-badge-cpu">CPU:0%</span>
+                <span class="sys-metric-badge sys-badge-ram">RAM:0%</span>
+              </span>
               <svg class="sys-sparkline" viewBox="0 0 62 24" preserveAspectRatio="none">
                 <defs></defs>
                 <line class="sys-thresh-warn" x1="0" y1="4.475" x2="62" y2="4.475"></line>
@@ -2105,6 +2105,11 @@
               <div style="font-size: 0.78rem; opacity: 0.75; margin-top: 3px; margin-left: 24px;" data-i18n="demo.enable_hint">
                 Гости смогут слушать эфир хотспотов администратора без изменения настроек
               </div>
+              <div style="margin-top: 8px; margin-left: 24px;">
+                <button type="button" id="adminDemoShowWarningBtn" class="btn-secondary" style="padding: 4px 10px; font-size: 0.78rem; border-radius: var(--app-border-radius, 0px); cursor: pointer; border-color: rgba(234, 179, 8, 0.45); color: #fbbf24; background: rgba(234, 179, 8, 0.08);" data-i18n="demo.admin_warn_open_btn">
+                  ⚠️ Механика, риски коллизий SSID и ограничения демо-режима
+                </button>
+              </div>
             </div>
 
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px;">
@@ -2181,6 +2186,8 @@
               <option value="adn" data-i18n="hs_edit.net_adn">🌐 ADN Systems — открытая сеть DMR (RPTO)</option>
               <option value="ysf" data-i18n="hs_edit.net_ysf">🔴 Yaesu System Fusion (YSF / C4FM) — рефлекторы и комнаты</option>
               <option value="m17" data-i18n="hs_edit.net_m17">🩷 M17 Protocol (Codec2) — mrefd / urfd / vex</option>
+              <option value="dstar" data-i18n="hs_edit.net_dstar">🔵 D-STAR Network — XLX / DCS / DExtra / DPlus</option>
+              <option value="svx" data-i18n="hs_edit.net_svx">🟢 SVXReflector Network — EchoLink / SVXLink хабы</option>
               <option value="dmrplus" data-i18n="hs_edit.net_dmrplus">🟣 DMR+ / IPSC2 — рефлекторы и региональные TG (RPTO)</option>
               <option value="xlx" data-i18n="hs_edit.net_xlx">🟡 XLX Reflector — мультипротокольные модули A–Z</option>
               <option value="allstar" data-i18n="hs_edit.net_allstar">🔵 AllStarLink (ASL / IAX2) — аналоговые репитеры и хабы</option>
@@ -2239,7 +2246,7 @@
                 <input type="password" id="editHsPassword" class="form-input" style="width: 100%; box-sizing: border-box; padding-right: 42px;" value="{{ cfg.bm_password if cfg else '' }}" placeholder="Пароль безопасности хотспота" data-i18n-placeholder="hs_edit.password_placeholder">
                 <button type="button" id="btnToggleHsPassword" style="position: absolute; right: 8px; background: transparent; border: none; cursor: pointer; font-size: 1.1rem; color: var(--text-muted); padding: 4px;" title="Показать/скрыть пароль" data-i18n-title="hs_edit.password_toggle_title">👁️</button>
               </div>
-              <button type="button" id="btnTestHsPassword" class="btn-test-credential" title="Проверить соединение с сервером по паролю" data-i18n-title="hs_edit.btn_test_pwd_title" data-i18n="hs_edit.btn_test">Test</button>
+              <button type="button" id="btnTestHsPassword" class="btn-test-credential" title="Проверить соединение с сервером" data-i18n-title="hs_edit.btn_test_pwd_title" data-i18n="hs_edit.btn_test">Test</button>
             </div>
           </div>
           <div class="form-group" id="editHsApiKeyGroup">
@@ -2590,6 +2597,19 @@
             <label>
               <input type="checkbox" id="editHsAutoTgBm" {% if not cfg or cfg.auto_tg_bm %}checked{% endif %}> <span id="editHsAutoTgBmText" data-i18n="hs_edit.auto_tg_bm">Автонастройка TG BM</span>
             </label>
+          </div>
+
+          <!-- Per-Hotspot Show Server Load Indicator Option (visible for all hotspot types) -->
+          <div class="form-group-checkbox" id="editHsShowServerLoadGroup" style="margin-top: 6px;">
+            <label style="cursor: pointer;">
+              <input type="checkbox" id="editHsShowServerLoad" {% if not cfg or cfg.show_server_load_indicator is not defined or cfg.show_server_load_indicator %}checked{% endif %}> <span data-i18n="general.show_server_load_indicator">Показывать индикатор загрузки сервера</span>
+            </label>
+            <small class="form-hint" style="margin-left: 24px; display: block;" data-i18n="hs_edit.show_server_load_indicator_hint">
+              Отображает панель с индикаторами RAM/CPU и графиком нагрузки в заголовке этого хотспота
+            </small>
+            <div id="editHsShowServerLoadGlobalHint" style="display: none; margin-left: 24px; margin-top: 3px; font-size: 0.74rem; color: #f85149;" data-i18n="hs_edit.server_load_disabled_globally">
+              ⚠️ Отключено глобальной настройкой в «Оформление → Графики ping/cpu-ram»
+            </div>
           </div>
 
           <!-- Network Brand Color Pickers (Dark / Light) -->
@@ -2949,16 +2969,6 @@
           </div>
         </div>
 
-        <!-- Show Server Load Indicator Option -->
-        <div class="form-group-checkbox" style="padding-top: 6px; margin-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 8px;">
-          <label style="cursor: pointer;">
-            <input type="checkbox" id="optShowServerLoad" {% if show_server_load_indicator is not defined or show_server_load_indicator %}checked{% endif %}> <strong data-i18n="general.show_server_load_indicator">Показывать индикатор загрузки сервера</strong>
-          </label>
-          <small class="form-hint" style="margin-left: 24px; display: block;" data-i18n="general.show_server_load_indicator_hint">
-            Отображает панель с индикаторами RAM/CPU и 5-минутным графиком нагрузки в заголовке карточек хотспотов
-          </small>
-        </div>
-
         <!-- BLE PTT (Bluetooth button) — Collapsible Frame (APK only) -->
         <div class="apikeys-frame collapsed" id="blePttPanel" style="display: none; margin-bottom: 8px;">
           <div class="apikeys-frame-header" id="blePttToggle">
@@ -3281,6 +3291,87 @@
           </div>
         </div>
 
+        <!-- Player / Recording Settings Section (Collapsible Frame, mirrored from History modal) -->
+        <div class="apikeys-frame collapsed" id="generalRecSettingsFrame" style="margin-bottom: 8px;">
+          <div class="apikeys-frame-header" id="generalRecSettingsToggle" style="cursor: pointer;">
+            <span class="apikeys-frame-title">
+              <span>🎙️</span> <span data-i18n="recordings.params_title">Параметры записи</span>
+            </span>
+            <span class="apikeys-frame-actions">
+              <span class="apikeys-chevron" id="generalRecSettingsChevron">▼</span>
+            </span>
+          </div>
+          <div class="apikeys-frame-body" id="generalRecSettingsBody" style="padding: 12px 14px; display: none; flex-direction: column; gap: 12px;">
+            <!-- Auto Record -->
+            <label class="rec-setting-row" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer;">
+              <span style="font-size: 0.9rem; font-weight: 500;" data-i18n="recordings.autorec_label">Автозапись</span>
+              <input type="checkbox" id="genRecOptAutoRecord" class="rec-toggle-checkbox">
+            </label>
+
+            <!-- AGC Rec -->
+            <div class="rec-setting-block" style="display: flex; flex-direction: column; gap: 4px;">
+              <label class="rec-setting-row" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer;">
+                <span style="font-size: 0.9rem; font-weight: 500;" data-i18n="recordings.agc_rec_label">AGC Rec</span>
+                <input type="checkbox" id="genRecOptAgcRec" class="rec-toggle-checkbox" checked>
+              </label>
+              <div style="font-size: 0.75rem; color: var(--text-muted, #8b949e); line-height: 1.3;" data-i18n="recordings.agc_rec_hint_general">
+                Выравнивание громкости при записи на сервере (настройки берутся из AudioRX)
+              </div>
+            </div>
+
+            <!-- Seam Beep Marker -->
+            <div class="rec-setting-block" style="display: flex; flex-direction: column; gap: 6px;">
+              <div style="display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%;">
+                <label for="genRecOptSeamBeep" style="font-size: 0.9rem; font-weight: 500; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+                  <input type="checkbox" id="genRecOptSeamBeep" class="rec-toggle-checkbox">
+                  <span data-i18n="recordings.seam_beep">Звуковой маркер склейки</span>
+                </label>
+                <div class="tone-pattern-input-row" style="display: flex; align-items: stretch; gap: 6px; width: 100%;">
+                  <input type="text" id="genRecSeamBeepPattern" class="rec-text-input" placeholder="600-110-33, 840-50-15" title="До 7 тонов частота-длительность-громкость через запятую" data-i18n-title="recordings.seam_beep_title" style="flex: 1; width: 100%; min-width: 0; box-sizing: border-box; text-align: left; padding: 4px 8px; border-radius: var(--app-border-radius, 0px); font-family: monospace;">
+                  <button type="button" id="btnGenTestSeamBeep" class="tone-test-btn local-demo-allowed" style="flex-shrink: 0;" title="Play session separator beep preview" data-i18n-title="recordings.seam_beep_test_title" aria-label="Test" data-i18n-aria-label="recordings.seam_beep_test_btn">
+                    <span class="tone-test-icon">🔊</span>
+                    <span class="tone-test-label" data-i18n="recordings.seam_beep_test_btn">Тест</span>
+                  </button>
+                </div>
+              </div>
+              <div style="font-size: 0.75rem; color: var(--text-muted, #8b949e); line-height: 1.3;" data-i18n="recordings.seam_beep_hint">
+                До 7 тонов: частота-длительность-громкость через запятую (напр. 600-110-33, 840-50-15)
+              </div>
+            </div>
+
+            <!-- FIFO Auto-cleanup -->
+            <label class="rec-setting-row" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer;">
+              <span style="font-size: 0.9rem; font-weight: 500;" data-i18n="recordings.fifo_clean">Автоочистка при переполнении (FIFO)</span>
+              <input type="checkbox" id="genRecOptAutoCleanup" class="rec-toggle-checkbox">
+            </label>
+
+            <!-- Min Duration -->
+            <div class="rec-setting-row" style="display: flex; align-items: center; justify-content: space-between;">
+              <label for="genRecMinDurationInput" style="font-size: 0.9rem; font-weight: 500;" data-i18n="recordings.min_duration">Мин. длительность записи:</label>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <input type="number" id="genRecMinDurationInput" class="rec-number-input" min="0.1" max="60" step="0.1" placeholder="2" style="width: 70px; height: 28px; text-align: center; padding: 2px 0 2px 6px; border-radius: var(--app-border-radius, 0px); box-sizing: border-box;">
+                <span style="font-size: 0.85rem; color: var(--text-muted, #8b949e);" data-i18n="recordings.sec_unit">сек</span>
+              </div>
+            </div>
+
+            <!-- Storage Quota -->
+            <div class="rec-setting-row" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <label for="genRecQuotaGbInput" style="font-size: 0.9rem; font-weight: 500; white-space: nowrap;" data-i18n="recordings.quota_storage">Квота хранилища:</label>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <input type="number" id="genRecQuotaGbInput" class="rec-number-input" min="0.1" max="1000" step="0.1" placeholder="0.49" style="width: 70px; height: 28px; text-align: center; padding: 2px 0 2px 6px; border-radius: var(--app-border-radius, 0px); box-sizing: border-box;">
+                <span style="font-size: 0.85rem; color: var(--text-muted, #8b949e);" data-i18n="recordings.gb_unit">Гб</span>
+                <button type="button" id="genRecClearAllBtn" class="rec-clear-btn" title="Удалить все сохраненные аудиозаписи" aria-label="Очистить все записи" data-i18n-title="recordings.clear_all_title" data-i18n-aria-label="recordings.clear_all_title" style="margin-left: 14px; height: 28px;">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                  </svg>
+                  <span>Clear</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Save General Settings Footer Button -->
         <div class="modal-footer" id="generalSettingsFooter" style="display: none; padding-top: 12px; margin-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); justify-content: flex-end; align-items: center; gap: 10px;">
           <button type="button" id="btnSaveGeneralSettings" class="btn-primary" data-i18n="buttons.save_settings">
@@ -3403,13 +3494,13 @@
               <span>📐</span> <span data-i18n="general.border_radius_title">Скругление углов элементов</span>
             </span>
             <span class="apikeys-frame-actions">
-              <span id="borderRadiusValueLabel" style="font-family: var(--font-mono, monospace); font-size: 0.84rem; font-weight: 700; color: #58a6ff;">5 px</span>
+              <span id="borderRadiusValueLabel" style="font-family: var(--font-mono, monospace); font-size: 0.84rem; font-weight: 700; color: #58a6ff;">3 px</span>
               <span class="apikeys-chevron" id="borderRadiusSettingsChevron">▼</span>
             </span>
           </div>
           <div class="apikeys-frame-body" style="padding: 10px 12px 10px;">
             <div style="display: flex; align-items: center; gap: 12px;">
-              <input type="range" id="sliderBorderRadius" min="0" max="20" step="1" value="5" class="form-slider" style="flex: 1; cursor: pointer;">
+              <input type="range" id="sliderBorderRadius" min="0" max="20" step="1" value="3" class="form-slider" style="flex: 1; cursor: pointer;">
             </div>
             <div style="display: flex; justify-content: space-between; font-family: var(--font-mono, monospace); font-size: 0.68rem; color: var(--text-muted); margin-top: 4px; padding: 0 2px;">
               <span data-i18n="general.border_radius_min">0 (прямые)</span>
@@ -3662,7 +3753,7 @@
         </div>
 
         <!-- 6. Ping / CPU-RAM Charts Settings (Collapsible Frame) -->
-        <div class="apikeys-frame collapsed" id="chartsSettingsFrame" style="margin-bottom: 0;">
+        <div class="apikeys-frame collapsed" id="chartsSettingsFrame" style="margin-bottom: 8px;">
           <div class="apikeys-frame-header" id="chartsSettingsToggle">
             <span class="apikeys-frame-title">
               <span>📈</span> <span data-i18n="appearance.charts_title">Графики ping/cpu-ram</span>
@@ -3763,6 +3854,52 @@
                 Задаёт цвета столбцов и линий RAM/CPU (до 85%) и масштаб оси времени графика (сколько пикселей соответствует заданному числу секунд). Зоны 85–95% (#ff9933) и выше 95% (#ff0033) подсвечиваются автоматически.
               </small>
             </div>
+          </div>
+        </div>
+
+        <!-- 7. Active UI Elements Color (Collapsible Frame) -->
+        <div class="apikeys-frame collapsed" id="uiActiveColorFrame" style="margin-bottom: 0;">
+          <div class="apikeys-frame-header" id="uiActiveColorToggle">
+            <span class="apikeys-frame-title">
+              <span>🎯</span> <span data-i18n="appearance.ui_active_color_title">Цвета активных элементов интерфейса</span>
+            </span>
+            <span class="apikeys-frame-actions">
+              <div class="theme-bg-mode-tabs" role="tablist" onclick="event.stopPropagation()">
+                <button type="button" class="theme-bg-tab active" id="uiActiveColorTabDark" data-theme-target="dark" title="Цвет активных элементов для тёмной темы" data-i18n-title="general.bg_tab_dark_title">
+                  <span>🌙</span> <span data-i18n="general.bg_tab_dark">Тёмная тема</span>
+                </button>
+                <button type="button" class="theme-bg-tab" id="uiActiveColorTabLight" data-theme-target="light" title="Цвет активных элементов для светлой темы" data-i18n-title="general.bg_tab_light_title">
+                  <span>☀️</span> <span data-i18n="general.bg_tab_light">Светлая тема</span>
+                </button>
+              </div>
+              <span class="apikeys-chevron" id="uiActiveColorChevron">▼</span>
+            </span>
+          </div>
+          <div class="apikeys-frame-body" id="uiActiveColorBody" style="padding: 10px 12px 10px;">
+            <div class="toolbar-bg-theme-group is-active-theme" id="uiActiveColorGroup">
+              <div class="toolbar-bg-theme-header">
+                <span class="toolbar-bg-theme-title" id="uiActiveColorEditingLabel">
+                  <span>🌙</span> <span data-i18n="general.bg_tab_dark">Тёмная тема</span>
+                </span>
+                <button type="button" class="btn-toolbar-bg-reset" id="btnResetUiActiveColor" title="Сбросить цвет выбранной темы" data-i18n-title="appearance.reset_theme_colors_title">
+                  <span>↺</span> <span data-i18n="general.toolbar_bg_reset">Сбросить</span>
+                </button>
+              </div>
+              <div class="toolbar-bg-pickers-grid" style="grid-template-columns: 1fr;">
+                <label class="toolbar-bg-picker-item" for="optUiActiveColorPicker">
+                  <span class="toolbar-bg-swatch" id="uiActiveColorSwatch" style="background-color: #0066ff;">
+                    <input type="color" id="optUiActiveColorPicker" value="#0066ff" title="Цвет активных элементов интерфейса" data-i18n-title="appearance.ui_active_color_label">
+                  </span>
+                  <span class="toolbar-bg-meta">
+                    <span class="toolbar-bg-label" data-i18n="appearance.ui_active_color_label">Цвет активного состояния</span>
+                    <span class="toolbar-bg-hex" id="uiActiveColorHex">#0066FF</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+            <small class="form-hint" style="margin-top: 8px; display: block;" data-i18n="appearance.ui_active_color_hint">
+              Задаёт цвет активного состояния элементов управления: заполненной части слайдеров, включённых чекбоксов и переключателей (по умолчанию #0066FF). Настраивается отдельно для тёмной и светлой тем.
+            </small>
           </div>
         </div>
       </div>
@@ -4057,9 +4194,9 @@
                       <label for="optTtsDucking" data-i18n="transcriber.tts_ducking_lbl" style="font-size: 0.85rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0;">
                         🎚️ Громкость эфира при озвучке перевода:
                       </label>
-                      <span id="optTtsDuckingVal" style="font-size: 0.82rem; font-weight: 700; color: var(--accent-color, #4a90e2); font-family: monospace;">20%</span>
+                      <span id="optTtsDuckingVal" style="font-size: 0.82rem; font-weight: 700; color: var(--accent-color, #4a90e2); font-family: monospace;">3%</span>
                     </div>
-                    <input type="range" id="optTtsDucking" min="0" max="100" step="1" value="20" class="form-range" style="width: 100%; cursor: pointer;">
+                    <input type="range" id="optTtsDucking" min="0" max="25" step="1" value="3" class="form-range" style="width: 100%; cursor: pointer;">
                   </div>
 
                   <!-- Lower slider: volume in pauses between speech -->
@@ -4068,10 +4205,10 @@
                       <label for="optTtsPauseDucking" data-i18n="transcriber.tts_pause_ducking_lbl" style="font-size: 0.85rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0;">
                         🎚️ Громкость эфира в паузах перевода:
                       </label>
-                      <span id="optTtsPauseDuckingVal" style="font-size: 0.82rem; font-weight: 700; color: var(--accent-color, #4a90e2); font-family: monospace;">100%</span>
+                      <span id="optTtsPauseDuckingVal" style="font-size: 0.82rem; font-weight: 700; color: var(--accent-color, #4a90e2); font-family: monospace;">13%</span>
                     </div>
-                    <input type="range" id="optTtsPauseDucking" min="0" max="100" step="1" value="100" class="form-range" style="width: 100%; cursor: pointer;">
-                    <div style="font-size: 0.73rem; color: var(--text-secondary, #8b949e); margin-top: 3px;" data-i18n="transcriber.tts_pause_ducking_hint">0% — тишина в паузах, 10-20% — тихий фон, 100% — без приглушения</div>
+                    <input type="range" id="optTtsPauseDucking" min="0" max="25" step="1" value="13" class="form-range" style="width: 100%; cursor: pointer;">
+                    <div style="font-size: 0.73rem; color: var(--text-secondary, #8b949e); margin-top: 3px;" data-i18n="transcriber.tts_pause_ducking_hint">0% — тишина в паузах, 10–15% — тихий фон, 25% — максимум</div>
                   </div>
                 </div>
               </div>
@@ -6677,10 +6814,135 @@
         padding: 10px 14px;
       }
     }
+    /* Admin Demo Mode Warning Modal */
+    .admin-demo-warn-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 10095;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+    .admin-demo-warn-backdrop.open {
+      display: flex;
+    }
+    .admin-demo-warn-window {
+      width: 100%;
+      max-width: 640px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--modal-bg, #161b22);
+      color: var(--text-primary, #e6edf3);
+      border: 1px solid rgba(234, 179, 8, 0.55);
+      border-radius: var(--app-border-radius, 0px);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+    }
+    .admin-demo-warn-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 13px 16px;
+      background: rgba(234, 179, 8, 0.12);
+      border-bottom: 1px solid rgba(234, 179, 8, 0.3);
+    }
+    .admin-demo-warn-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #fbbf24;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .admin-demo-warn-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.84rem;
+      line-height: 1.48;
+    }
+    .admin-demo-warn-item {
+      padding: 9px 11px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-left: 3px solid #eab308;
+      border-radius: var(--app-border-radius, 0px);
+    }
+    .admin-demo-warn-item.warn-critical {
+      border-left-color: #f85149;
+      background: rgba(248, 81, 73, 0.07);
+    }
+    .admin-demo-warn-item-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--text-primary, #f0f6fc);
+    }
+    .admin-demo-warn-item.warn-critical .admin-demo-warn-item-title {
+      color: #ff7b72;
+    }
+    .admin-demo-warn-item-text {
+      opacity: 0.9;
+    }
+    .admin-demo-warn-footer {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px 16px;
+      border-top: 1px solid var(--border-color, #30363d);
+      background: rgba(0, 0, 0, 0.16);
+      flex-wrap: wrap;
+    }
   </style>
 
+  <!-- Superadmin Demo Mode Activation Warning Modal -->
+  <div id="adminDemoWarningModal" class="admin-demo-warn-backdrop" role="dialog" aria-modal="true" aria-labelledby="adminDemoWarningTitle">
+    <div class="admin-demo-warn-window">
+      <div class="admin-demo-warn-header">
+        <div id="adminDemoWarningTitle" class="admin-demo-warn-title">
+          <span>⚠️</span>
+          <span data-i18n="demo.admin_warn_title">Важное предупреждение перед включением демо-режима</span>
+        </div>
+        <button type="button" id="adminDemoWarnCloseBtn" class="icon-btn modal-close" aria-label="Close" style="font-size: 1.15rem; cursor: pointer;">✕</button>
+      </div>
+      <div class="admin-demo-warn-body">
+        <div class="admin-demo-warn-item">
+          <div class="admin-demo-warn-item-title" data-i18n="demo.admin_warn_mech_title">1. Механика работы и разрешённые сети (только RX)</div>
+          <div class="admin-demo-warn-item-text" data-i18n="demo.admin_warn_mech_body">Все демо-гости делят общие подключения витринного аккаунта администратора в режиме «только приём». В демо доступны ТОЛЬКО DMR-сети (BrandMeister, FreeDMR, ADN, TGIF, DMR+, Custom, XLX) и M17. Сети AllStarLink (ASL), YSF, D-STAR и SVXReflector скрываются и полностью блокируются. Передача в эфир (TX / PTT) и любые изменения настроек заблокированы.</div>
+        </div>
+        <div class="admin-demo-warn-item warn-critical">
+          <div class="admin-demo-warn-item-title" data-i18n="demo.admin_warn_ssid_title">2. Риск коллизий DMR ID + SSID и выделенные идентификаторы</div>
+          <div class="admin-demo-warn-item-text" data-i18n="demo.admin_warn_ssid_body">Если ваш основной сервер, хотспот или рация выходят в ту же DMR-сеть с одинаковым DMR ID + SSID, мастер-сервер будет циклически разрывать оба соединения. Для демо-хотспотов обязательно назначьте отдельные свободные SSID (например, 81–89), а в BrandMeister задайте одинаковый Hotspot Security Password в SelfCare и ProxDMR. Для XLX и M17 используйте отдельный свободный суффикс (для M17 рекомендуется режим LSTN — только прослушивание).</div>
+        </div>
+        <div class="admin-demo-warn-item">
+          <div class="admin-demo-warn-item-title" data-i18n="demo.admin_warn_ai_title">3. Расход квот облачных AI-ключей (Groq / Gemini)</div>
+          <div class="admin-demo-warn-item-text" data-i18n="demo.admin_warn_ai_body">Демо-гости могут включать ИИ-транскрибацию, перевод и озвучку речи (TTS). При использовании облачных API-ключей (Groq, Gemini) гости будут расходовать ваши лимиты. Рекомендуется ограничить число слотов и длительность сессии либо переключиться на локальные движки (Rumble / Qwen / Piper / Silero / Supertonic).</div>
+        </div>
+        <div class="admin-demo-warn-item">
+          <div class="admin-demo-warn-item-title" data-i18n="demo.admin_warn_load_title">4. Нагрузка на сервер (CPU / RAM / трафик) и общее состояние карточек</div>
+          <div class="admin-demo-warn-item-text" data-i18n="demo.admin_warn_load_body">Одновременные демо-сессии с активным ИИ и TTS увеличивают нагрузку на VDS. Кроме того, подключение, отключение и сворачивание карточек разрешённых сетей временно синхронизируются между активными гостями (исходное состояние администратора восстанавливается после завершения всех демо-сессий).</div>
+        </div>
+        <div class="admin-demo-warn-item">
+          <div class="admin-demo-warn-item-title" data-i18n="demo.admin_warn_privacy_title">5. Приватность эфира и пароль демо-доступа</div>
+          <div class="admin-demo-warn-item-text" data-i18n="demo.admin_warn_privacy_body">Позывной, DMR ID, пароли, API-ключи и ваши личные TX-передачи автоматически маскируются. Однако названия хотспотов, подключённые TG/рефлекторы и входящий RX-эфир видны и слышны гостям — не держите приватные TG на витрине. При необходимости ограничить доступ измените стандартный пароль «demo».</div>
+        </div>
+      </div>
+      <div class="admin-demo-warn-footer">
+        <button type="button" id="adminDemoWarnCancelBtn" class="btn-secondary" style="padding: 7px 14px; font-size: 0.84rem; border-radius: var(--app-border-radius, 0px); cursor: pointer;" data-i18n="buttons.cancel">Отмена</button>
+        <button type="button" id="adminDemoWarnConfirmBtn" class="btn-primary" style="padding: 7px 16px; font-size: 0.84rem; border-radius: var(--app-border-radius, 0px); cursor: pointer; background: #d97706; border-color: #b45309;" data-i18n="demo.admin_warn_confirm_btn">Я понимаю риски, включить демо</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Scripts -->
-  <script src="/static/js/i18n.js?v=2.9.811"></script>
+  <script src="/static/js/i18n.js?v=2.9.838"></script>
   <script src="/static/js/audio-player.js?v=2.9.803"></script>
   <script src="/static/js/dialog.js?v=2.9.711"></script>
   <script src="/static/js/auth.js?v=2.9.814"></script>
@@ -6938,8 +7200,8 @@
       }
     }
 </style>
-  <script src="/static/js/admin.js?v=2.9.711"></script>
-  <script type="module" src="/static/js/app.js?v=2.9.827"></script>
+  <script src="/static/js/admin.js?v=2.9.832"></script>
+  <script type="module" src="/static/js/app.js?v=2.9.849"></script>
 </body>
 </html>
 

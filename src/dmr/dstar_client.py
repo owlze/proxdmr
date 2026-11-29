@@ -186,6 +186,27 @@ class DStarClient(asyncio.DatagramProtocol):
         if self.state in ("CONNECTING", "ONLINE") and not force:
             return True
 
+        if not self.host or "brandmeister.network" in self.host.lower():
+            try:
+                try:
+                    from dmr.dstar_directory import dstar_dir_mgr
+                except ImportError:
+                    from src.dmr.dstar_directory import dstar_dir_mgr
+                found = dstar_dir_mgr.find_host(self.reflector)
+                if found and found.get("host"):
+                    self.host = str(found["host"]).strip()
+                    if not self.port:
+                        self.port = int(found.get("port") or 30001)
+            except Exception:
+                pass
+
+        if self.transport:
+            try:
+                self.transport.close()
+            except Exception:
+                pass
+            self.transport = None
+
         self._set_state("CONNECTING", _tr("dstar.state_connecting", "Connecting...", user_id=self.user_id))
         proto, port = self._determine_effective_protocol()
         self.effective_protocol = proto
@@ -200,6 +221,8 @@ class DStarClient(asyncio.DatagramProtocol):
 
         loop = asyncio.get_running_loop()
         try:
+            if not self.host:
+                raise ValueError(f"No host configured for {self.reflector}")
             addr_info = await loop.getaddrinfo(self.host, self.port, family=socket.AF_INET, type=socket.SOCK_DGRAM)
             if not addr_info:
                 raise ValueError(f"Could not resolve {self.host}")
@@ -639,14 +662,20 @@ class DStarClient(asyncio.DatagramProtocol):
 class DStarClientAdapter:
     """Manager Adapter integrating DStarClient with ProxDMR runtime."""
 
-    def __init__(self, manager: Any, hotspot_id: str, config: Any, user_id: Optional[int] = None):
+    def __init__(self, manager: Any, hotspot_id: str, config: Any, user_id: Optional[int] = None, runtime: Any = None):
         self.manager = manager
         self.hotspot_id = hotspot_id
         self.config = config
-        self.user_id = user_id
+        self.user_id = user_id if user_id is not None else 1
+
+        voc = getattr(runtime, "vocoder", None) or getattr(manager, "vocoder", None)
+        voc_enc = getattr(runtime, "tx_encoder", None) or getattr(manager, "tx_encoder", None) or getattr(manager, "vocoder_encoder", None)
+        d_host = str(getattr(config, "dstar_host", "") or getattr(config, "bm_master_host", "") or "").strip()
+        if "brandmeister.network" in d_host.lower():
+            d_host = ""
 
         self.client = DStarClient(
-            host=getattr(config, "dstar_host", "") or getattr(config, "bm_master_host", ""),
+            host=d_host,
             port=getattr(config, "dstar_port", 30001) or getattr(config, "bm_master_port", 30001),
             callsign=getattr(config, "callsign", "N0CALL"),
             suffix=getattr(config, "dstar_local_module", "D"),
@@ -659,22 +688,39 @@ class DStarClientAdapter:
             urcall=getattr(config, "dstar_urcall", "CQCQCQ  "),
             text=getattr(config, "dstar_text", ""),
             rx_only=getattr(config, "dstar_rx_only", False),
-            vocoder=getattr(manager, "vocoder", None),
-            vocoder_encoder=getattr(manager, "vocoder_encoder", None),
+            vocoder=voc,
+            vocoder_encoder=voc_enc,
             on_state_change=self._on_state_change,
             on_rx_audio=self._on_rx_audio,
             on_carrier_change=self._on_carrier_change,
             on_proc_step=self._on_proc_step,
-            user_id=user_id,
+            user_id=self.user_id,
         )
 
         self._active_caller = ""
         self._current_call_id = ""
+        self._call_start_ts: float = 0.0
+        self._is_manual_disconnect = False
+
+    @property
+    def is_connected(self) -> bool:
+        return self.client.state in ("ONLINE", "RX", "TX")
+
+    @property
+    def network_label(self) -> str:
+        return "D-STAR"
 
     async def connect(self, force: bool = False) -> bool:
+        if force:
+            self._is_manual_disconnect = False
+        elif self._is_manual_disconnect:
+            return False
+        if not str(getattr(self.client, "host", "") or getattr(self.client, "reflector", "") or "").strip():
+            return False
         return await self.client.connect(force=force)
 
     async def disconnect(self, is_retry: bool = False, **kwargs):
+        self._is_manual_disconnect = not is_retry
         self.client.disconnect(is_retry=is_retry)
 
     def retarget(self, reflector: str, host: str, port: int, module: str, protocol: str = "auto", reflector_name: str = "", rx_only: Optional[bool] = None):
@@ -693,6 +739,12 @@ class DStarClientAdapter:
         self.client.stop_tx()
 
     def _on_state_change(self, state: str, state_text: str):
+        try:
+            from dmr.homebrew import BMState
+        except ImportError:
+            from src.dmr.homebrew import BMState
+        mapped = BMState.ONLINE if state in ("ONLINE", "RX", "TX") else (BMState.CONNECTING if state == "CONNECTING" else BMState.DISCONNECTED)
+        self.manager._on_client_status(self.hotspot_id, mapped, state_text, user_id=self.user_id)
         self.manager._notify_async({
             "type": "hotspot_updated",
             "hotspot_id": self.hotspot_id,
@@ -703,45 +755,159 @@ class DStarClientAdapter:
         }, user_id=self.user_id)
 
     def _on_proc_step(self, step_id: str, label: str, icon: str, desc: str):
+        tone_map = {"info": "neutral", "success": "success", "warning": "warning", "error": "danger"}
+        state_val = "done" if icon == "success" else ("error" if icon == "error" else "active")
         self.manager._notify_async({
             "type": "dstar_proc_step",
             "hotspot_id": self.hotspot_id,
+            "code": step_id,
             "step_id": step_id,
+            "text": label,
             "label": label,
+            "tone": tone_map.get(icon, "neutral"),
             "icon": icon,
+            "state": state_val,
             "desc": desc,
+            "reflector": self.client.reflector,
+            "module": self.client.module,
             "user_id": self.user_id,
         }, user_id=self.user_id)
 
     def _on_carrier_change(self, is_carrier: bool, meta: dict):
-        caller = meta.get("caller", "")
+        now = time.time()
+        rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
+        caller = str(meta.get("caller") or self._active_caller or "UNKNOWN").strip().upper()
+        my2 = str(meta.get("my2") or self.client.current_rx_my2 or "").strip().upper()
+        urcall = str(meta.get("urcall") or self.client.current_rx_urcall or "").strip().upper()
+        text_msg = str(meta.get("text") or self.client.current_rx_text or "").strip()
+        reflector = str(meta.get("reflector") or self.client.reflector or "D-STAR").strip()
+        module = str(meta.get("module") or self.client.module or "D").strip()
+        dst_name = f"{reflector} {module}".strip()
+        talker_alias = text_msg or (f"{caller}/{my2}" if my2 else dst_name)
+
+        active_calls = self.manager._get_user_active_calls(self.user_id)
+        call_history = self.manager._get_user_call_history(self.user_id)
+        call_key = f"{self.hotspot_id}_1"
+
         if is_carrier:
+            self._call_start_ts = now
+            call_id = f"dstar_{int(now * 1000)}_{self.hotspot_id}"
+            self._current_call_id = call_id
             self._active_caller = caller
-            self._current_call_id = f"dstar_{self.hotspot_id}_{int(time.time()*1000)}"
+
+            if rt and hasattr(rt, "ts1"):
+                rt.ts1.active = True
+                rt.ts1.src_id = 0
+                rt.ts1.src_callsign = caller
+                rt.ts1.src_name = ""
+                rt.ts1.talker_alias = talker_alias
+                rt.ts1.dst_id = 0
+                rt.ts1.last_seen = now
+
+            try:
+                from dmr.manager import CallLogEntry
+            except ImportError:
+                from src.dmr.manager import CallLogEntry
+            new_call = CallLogEntry(
+                id=call_id,
+                timestamp=now,
+                hotspot_id=self.hotspot_id,
+                slot=1,
+                src_id=0,
+                src_callsign=caller,
+                src_name="",
+                talker_alias=talker_alias,
+                dst_id=0,
+                dst_name=dst_name,
+                call_type="GROUP",
+                active=True,
+                is_tx=False,
+                network_type="dstar",
+                source_type="VoIP",
+                user_id=self.user_id,
+            )
+            active_calls[call_key] = new_call
+            call_history.insert(0, new_call)
+            self.manager.prune_calls(user_id=self.user_id)
+
+            self.manager._notify_async({
+                "type": "dmr_activity",
+                "hotspot_id": self.hotspot_id,
+                "slot": 1,
+                "active": True,
+                "is_tx": False,
+                "src_id": 0,
+                "src_callsign": caller,
+                "caller_display": caller,
+                "meta_text": text_msg,
+                "dst_id": 0,
+                "dst_name": dst_name,
+                "call_type": "GROUP",
+                "call_id": call_id,
+                "network_type": "dstar",
+                "source_type": "VoIP",
+                "call_entry": new_call.to_dict(),
+                "user_id": self.user_id,
+            }, user_id=self.user_id)
         else:
+            if rt and hasattr(rt, "ts1"):
+                rt.ts1.active = False
+
+            prev_call = active_calls.pop(call_key, None)
+            call_id = prev_call.id if prev_call else (self._current_call_id or f"dstar_{int(now * 1000)}_{self.hotspot_id}")
+            duration = max(0.5, round(now - (prev_call.timestamp if prev_call else (self._call_start_ts or now)), 1))
+            if prev_call:
+                prev_call.active = False
+                prev_call.duration = duration
+                if text_msg:
+                    prev_call.talker_alias = text_msg
+                self.manager._history_dirty.add(self.user_id)
+                self.manager._save_calls_history(self.user_id)
+
+            if self.manager.transcriber and hasattr(self.manager.transcriber, "is_slot_enabled") and self.manager.transcriber.is_slot_enabled(self.hotspot_id, 1):
+                try:
+                    self.manager.transcriber.on_call_ended(self.hotspot_id, 1, call_id=call_id)
+                except Exception:
+                    pass
+            if hasattr(self.manager, "recorder") and self.manager.recorder:
+                try:
+                    self.manager.recorder.on_rx_call_ended(self.hotspot_id, 1, call_id=call_id)
+                except Exception:
+                    pass
+
+            self.manager._notify_async({
+                "type": "dmr_activity",
+                "hotspot_id": self.hotspot_id,
+                "slot": 1,
+                "active": False,
+                "is_tx": False,
+                "src_id": 0,
+                "src_callsign": caller,
+                "meta_text": text_msg,
+                "dst_id": 0,
+                "dst_name": dst_name,
+                "call_id": call_id,
+                "duration": duration,
+                "network_type": "dstar",
+                "user_id": self.user_id,
+            }, user_id=self.user_id)
+
             self._active_caller = ""
             self._current_call_id = ""
 
-        # Update last heard if completed
-        if not is_carrier and caller:
-            self.manager._record_last_heard(
-                slot=1,
-                src_id=0,
-                dst_id=0,
-                call_type="Group",
-                src_callsign=caller,
-                dst_name=f"{self.client.reflector} {self.client.module}",
-                network="dstar",
-                hotspot_id=self.hotspot_id,
-                user_id=self.user_id
-            )
-
         self.manager._notify_async({
-            "type": "carrier_event",
+            "type": "dstar_carrier",
             "hotspot_id": self.hotspot_id,
             "carrier": is_carrier,
             "is_rx": is_carrier,
             "caller": caller,
+            "my2": my2,
+            "urcall": urcall,
+            "text": text_msg,
+            "reflector": reflector,
+            "module": module,
+            "protocol": self.client.effective_protocol,
+            "rx_only": self.client.rx_only or self.client.server_ro,
             "slot": 1,
             "network": "dstar",
             "meta": meta,

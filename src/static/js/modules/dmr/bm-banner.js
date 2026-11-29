@@ -15,9 +15,9 @@ import {
   calculateCardPacketLoss,
   updatePingElement
 } from "../network/ping-sparklines.js?v=2.9.826";
-import { openBmBenchmarkModal } from "./bm-benchmark.js?v=2.9.826";
-import { isHotspotCollapsed, isHotspotLiveCollapsed } from "../audio/volume-mute.js?v=2.9.826";
-import { isoToEmoji, getLocalizedCountryName } from "../core/formatters.js?v=2.9.787";
+import { openBmBenchmarkModal } from "./bm-benchmark.js?v=2.9.842";
+import { isHotspotCollapsed, isHotspotLiveCollapsed } from "../audio/volume-mute.js?v=2.9.842";
+import { isoToEmoji, getLocalizedCountryName, ITU_COUNTRY_META } from "../core/formatters.js?v=2.9.787";
 
 // ── Server-backed pinned-servers & sort-prefs cache ────────────────────
 let _pinnedServersCache = {};   // { netKey: [host1, host2, ...] }
@@ -1015,6 +1015,67 @@ export function getBmFlagBadgeHtml(isoCode, countryName) {
   return `<span class="flag-badge flag-global" title="${countryName || 'DMR'}"><svg viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>`;
 }
 
+const GENERIC_2LETTER_TLDS_JS = new Set([
+  "IO", "CO", "ME", "TV", "CC", "WS", "FM", "AM", "TO", "AI", "GG", "IM", "JE", "AC", "SH", "TK", "ML", "GA", "CF", "GQ"
+]);
+
+const DOMAIN_KEYWORD_COUNTRY_MAP_JS = [
+  ["poland", "PL"],
+  ["funknetz", "DE"],
+  ["germany", "DE"],
+  ["uaradio", "UA"],
+  ["ukraine", "UA"],
+  ["rolink", "RO"],
+  ["romania", "RO"],
+  ["russia", "RU"],
+  ["sweden", "SE"],
+  ["france", "FR"],
+  ["italy", "IT"],
+  ["belgium", "BE"]
+];
+
+export function inferCountryFromDomain(hostVal) {
+  let clean = String(hostVal || "").trim().toLowerCase();
+  if (clean.includes(":")) clean = clean.split(":")[0].trim();
+  clean = clean.replace(/\.+$/, "");
+  if (!clean || /^[\d.]+$/.test(clean) || clean === "localhost") {
+    return null;
+  }
+  const parts = clean.split(".").filter(Boolean);
+  if (parts.length < 2) return null;
+
+  const resolveIso = (rawCode) => {
+    const up = String(rawCode || "").toUpperCase();
+    if (up === "UK") return "GB";
+    if (up === "SU" || up === "РФ" || up === "XN--P1AI") return "RU";
+    if (/^[A-Z]{2}$/.test(up) && !GENERIC_2LETTER_TLDS_JS.has(up)) {
+      if (ITU_COUNTRY_META && ITU_COUNTRY_META[up.toLowerCase()]) {
+        return up;
+      }
+    }
+    return null;
+  };
+
+  let iso = resolveIso(parts[parts.length - 1]);
+  if (!iso) {
+    for (let i = parts.length - 2; i >= 0; i--) {
+      iso = resolveIso(parts[i]);
+      if (iso) break;
+      for (const [kw, kwIso] of DOMAIN_KEYWORD_COUNTRY_MAP_JS) {
+        if (parts[i].includes(kw)) {
+          iso = kwIso;
+          break;
+        }
+      }
+      if (iso) break;
+    }
+  }
+  if (!iso) return null;
+  const curLang = getBannerCurrentLang();
+  const cName = getLocalizedCountryName(iso, iso, curLang);
+  return { countryCode: iso, countryName: cName };
+}
+
 export function getBmServerInfo(hostVal, networkType = "bm") {
   const raw = (hostVal || "").trim();
   const clean = raw.toLowerCase();
@@ -1033,9 +1094,15 @@ export function getBmServerInfo(hostVal, networkType = "bm") {
   }
 
   if (match) {
-    const cCode = (match.country_code || match.country || "GLOBAL").toUpperCase();
+    let cCode = (match.country_code || match.country || "GLOBAL").toUpperCase();
+    if ((!cCode || cCode === "GLOBAL" || cCode === "XX") && (netKey === "svx" || netKey === "dstar" || netKey === "m17")) {
+      const inferred = inferCountryFromDomain(match.host || raw);
+      if (inferred && inferred.countryCode) {
+        cCode = inferred.countryCode;
+      }
+    }
     const curLang = getBannerCurrentLang();
-    const cName = resolveServerCountryName(match, match.country_name || match.country || profile.shortLabel, curLang);
+    const cName = resolveServerCountryName(match, match.country_name || match.country || (cCode !== "GLOBAL" ? getLocalizedCountryName(cCode, cCode, curLang) : profile.shortLabel), curLang);
 
     const countryMasters = list.filter(m => {
       const cc = (m.country_code || m.country || "").toUpperCase();
@@ -1080,14 +1147,20 @@ export function getBmServerInfo(hostVal, networkType = "bm") {
     };
   }
 
-  // Fallback for custom / unknown servers
+  // Fallback for custom / unknown servers (with domain flag detection)
+  const inferred = inferCountryFromDomain(raw);
+  const cCode = (inferred && inferred.countryCode) ? inferred.countryCode : "GLOBAL";
+  const cName = (inferred && inferred.countryName) ? inferred.countryName : profile.shortLabel;
   const shortHost = raw ? raw.replace(/^master\./i, "").split(".")[0].toUpperCase() : profile.shortLabel;
+  const dispName = netKey === "bm"
+    ? "BM"
+    : (netKey === "svx" && raw ? raw : `${profile.shortLabel} ${shortHost !== profile.shortLabel ? shortHost : ""}`.trim());
   return {
-    countryCode: "GLOBAL",
-    countryName: profile.shortLabel,
-    displayName: netKey === "bm" ? "BM" : `${profile.shortLabel} ${shortHost !== profile.shortLabel ? shortHost : ""}`.trim(),
+    countryCode: cCode,
+    countryName: cName,
+    displayName: dispName,
     host: raw || profile.defaultHost || "master.brandmeister.network",
-    flagHtml: getBmFlagBadgeHtml("global", profile.fullName)
+    flagHtml: getBmFlagBadgeHtml(cCode !== "GLOBAL" ? cCode.toLowerCase() : "global", cName || profile.fullName)
   };
 }
 
@@ -1199,6 +1272,10 @@ export function populateBmServerSelect(select, currentHost, networkType = "bm") 
       const opt = document.createElement("option");
       opt.value = m.host || "";
       let cCode = (m.country_code || m.country || "").toUpperCase();
+      if ((!cCode || cCode === "GLOBAL" || cCode === "XX") && netKey === "svx" && m.host) {
+        const inf = inferCountryFromDomain(m.host);
+        if (inf && inf.countryCode) cCode = inf.countryCode;
+      }
       let refName = (m.reflector_name || "").trim();
       const rawName = (m.name || "").trim();
 

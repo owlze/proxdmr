@@ -2,8 +2,8 @@ import './modules/ui/icons.js?v=2.9.770';
 import './modules/ui/pxi-select.js?v=2.9.821';
 import './modules/ui/marquee.js?v=2.9.800';
 import { safeEscapeHtml } from './modules/core/formatters.js?v=2.9.787';
-import { RecordingsManager } from './modules/audio/player.js?v=2.9.827';
-import './modules/ui/theme.js?v=2.9.825';
+import { RecordingsManager } from './modules/audio/player.js?v=2.9.831';
+import './modules/ui/theme.js?v=2.9.849';
 import './modules/ui/color-picker.js?v=2.9.786';
 import './modules/dmr/bm-monitor.js?v=2.9.805';
 import './modules/dmr/log-selection.js?v=2.9.805';
@@ -31,17 +31,17 @@ import {
   updateSlotLangBadge,
   getCurrentTranscriberModel,
   selectTranscriberModel
-} from './modules/dmr/transcriber.js?v=2.9.821';
+} from './modules/dmr/transcriber.js?v=2.9.841';
 import { blePtt } from './modules/ptt/ble.js?v=2.9.699';
 import { initApkUpdater } from './modules/core/updater.js?v=2.9.711';
-import { initAndroidBridge } from './modules/core/android.js?v=2.9.821';
+import { initAndroidBridge } from './modules/core/android.js?v=2.9.841';
 import { initAuth, initAccountManager } from './modules/settings/account.js?v=2.9.699';
-import { initLanguageManager } from './modules/settings/language.js?v=2.9.826';
+import { initLanguageManager } from './modules/settings/language.js?v=2.9.842';
 import { initHamQthSettings } from './modules/settings/hamqth.js?v=2.9.734';
-import { initGeneralSettings } from './modules/settings/general.js?v=2.9.826';
+import { initGeneralSettings } from './modules/settings/general.js?v=2.9.842';
 import { initAlertsSettings } from './modules/settings/alerts.js?v=2.9.711';
 import { initSystemUpdater } from './modules/settings/system-updater.js?v=2.9.813';
-import { initOrientationLock } from './modules/ui/orientation.js?v=2.9.826';
+import { initOrientationLock } from './modules/ui/orientation.js?v=2.9.842';
 import {
   initQuickAssign,
   renderQuickMemButtons
@@ -49,7 +49,7 @@ import {
 import { initStationClocks, updateClocks } from './modules/ui/clocks.js?v=2.9.787';
 import {
   renderTranscriptionSummary
-} from './modules/dmr/transcription.js?v=2.9.787';
+} from './modules/dmr/transcription.js?v=2.9.830';
 import {
   initSearchManager,
   loadCallDbStats,
@@ -63,7 +63,7 @@ import {
   renderContactsTree,
   findNodeInTree,
   findParentNodeInTree
-} from './modules/dmr/contacts.js?v=2.9.826';
+} from './modules/dmr/contacts.js?v=2.9.841';
 import {
   initWatchdog,
   startSystemLinkWatchdog,
@@ -80,17 +80,17 @@ import {
   openEditHotspotForm,
   applyActiveHotspotToUI,
   switchActiveHotspot
-} from './modules/dmr/hotspots.js?v=2.9.826';
+} from './modules/dmr/hotspots.js?v=2.9.842';
 import {
   initBmTgStaticManager
 } from './modules/dmr/bm-static-manager.js?v=2.9.798';
 import {
   initAudioRouting
-} from './modules/audio/routing.js?v=2.9.792';
+} from './modules/audio/routing.js?v=2.9.841';
 import {
   initAudioDsp,
   syncActiveAudioRxPreset
-} from './modules/audio/dsp.js?v=2.9.783';
+} from './modules/audio/dsp.js?v=2.9.842';
 import {
   setupDsdfmeModal
 } from './modules/settings/vocoder.js?v=2.9.711';
@@ -99,7 +99,7 @@ import {
   updatePttLockUI,
   checkPttConnectionStatus,
   notifyPttConnectionBlocked
-} from './modules/ptt/engine.js?v=2.9.792';
+} from './modules/ptt/engine.js?v=2.9.842';
 import { initAboutModal } from './modules/ui/about.js?v=2.9.808';
 import { initNavigation, pushNavState, closePrimaryModals } from './modules/ui/navigation.js?v=2.9.614';
 import {
@@ -114,7 +114,7 @@ import {
   handleBmBenchmarkComplete,
   handleBmBenchmarkProgress,
   setBenchmarkRunningUI
-} from './modules/dmr/bm-benchmark.js?v=2.9.826';
+} from './modules/dmr/bm-benchmark.js?v=2.9.842';
 import {
   getHotspotSlot,
   setCardSlot,
@@ -133,7 +133,7 @@ import {
   selectHotspotTargetId,
   getStoredLastRx,
   saveStoredLastRx
-} from './modules/ui/vfo-display.js?v=2.9.788';
+} from './modules/ui/vfo-display.js?v=2.9.841';
 import {
   loadCardPingHistory,
   saveCardPingHistory,
@@ -157,7 +157,7 @@ import {
   getClientSettingsSnapshot,
   scheduleSyncClientSettings,
   applyServerClientSettings
-} from './modules/settings/sync.js?v=2.9.826';
+} from './modules/settings/sync.js?v=2.9.841';
 import {
   initVolumeMute,
   isMuteOnPttEnabled,
@@ -200,7 +200,7 @@ import {
   isSystemVolumeSyncEnabled,
   setSystemVolumeSyncEnabled,
   onSystemVolumeChanged
-} from './modules/audio/volume-mute.js?v=2.9.826';
+} from './modules/audio/volume-mute.js?v=2.9.842';
 import {
   KNOWN_BM_MASTERS,
   getBmFlagBadgeHtml,
@@ -212,13 +212,13 @@ import {
   updateRxBannerFreshness,
   updateCardRxLiveBanner,
   updateRxLiveBanner
-} from './modules/dmr/bm-banner.js?v=2.9.826';
+} from './modules/dmr/bm-banner.js?v=2.9.842';
 import {
   currentBmStatus,
   isTogglingConnection,
   updateBmStatus,
   toggleHotspotConnection
-} from './modules/dmr/bm-status.js?v=2.9.826';
+} from './modules/dmr/bm-status.js?v=2.9.842';
 import {
   connectWebSocket,
   handleServerMessage,
@@ -227,7 +227,7 @@ import {
   lastReportedClientRtt,
   serverClockOffsetSec,
   pingTimer
-} from './modules/network/ws.js?v=2.9.826';
+} from './modules/network/ws.js?v=2.9.842';
 
 /**
  * ProxDMR Duplex & Multi-Instance Web Application
@@ -468,7 +468,186 @@ document.addEventListener("DOMContentLoaded", () => {
   window.__proxdmr.toggleFullscreen = toggleFullscreen;
   window.__proxdmr.isFullscreenActive = isFullscreenActive;
 
+  // --- Custom Horizontal Range Slider (1/12 Thumb + Exact Split) & EQ Color Engine (v2.9.847) ---
+  function isHorizontalRangeSlider(el) {
+    if (!el || el.tagName !== "INPUT" || el.type !== "range") return false;
+    return !(
+      el.classList.contains("vertical-volume-slider") ||
+      el.classList.contains("volume-slider-v") ||
+      el.classList.contains("eq10-slider") ||
+      el.classList.contains("tx-eq-v-slider")
+    );
+  }
+
+  function syncRangeThumbWidth(el, explicitWidth) {
+    if (!isHorizontalRangeSlider(el)) return;
+    const width = Number.isFinite(explicitWidth) && explicitWidth > 0 ? explicitWidth : el.clientWidth;
+    if (width > 0) {
+      const thumbW = Math.max(12, width / 12);
+      el.style.setProperty("--range-thumb-w", `${thumbW.toFixed(2)}px`);
+    }
+  }
+
+  const _observedRangeSliders = typeof WeakSet !== "undefined" ? new WeakSet() : null;
+  const _rangeResizeObserver = typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const target = entry.target;
+          const w = entry.contentRect && entry.contentRect.width > 0
+            ? entry.contentRect.width
+            : target.clientWidth;
+          syncRangeThumbWidth(target, w);
+        }
+      })
+    : null;
+
+  function observeRangeThumbWidth(el) {
+    if (!_rangeResizeObserver || !isHorizontalRangeSlider(el)) return;
+    if (_observedRangeSliders) {
+      if (_observedRangeSliders.has(el)) return;
+      _observedRangeSliders.add(el);
+    }
+    try {
+      _rangeResizeObserver.observe(el);
+    } catch (_) {}
+  }
+
+  function syncRangeControlIndicator(el) {
+    if (!el || el.tagName !== "INPUT" || el.type !== "range") return;
+    const min = parseFloat(el.min);
+    const max = parseFloat(el.max);
+    const val = parseFloat(el.value);
+    const lo = Number.isFinite(min) ? min : 0;
+    const hi = Number.isFinite(max) && max > lo ? max : 100;
+    const cur = Number.isFinite(val) ? Math.min(hi, Math.max(lo, val)) : lo;
+    const ratio = (cur - lo) / (hi - lo);
+    const pct = ratio * 100;
+    el.style.setProperty("--range-ratio", ratio.toFixed(4));
+    el.style.setProperty("--range-pct", `${pct.toFixed(1)}%`);
+
+    if (isHorizontalRangeSlider(el)) {
+      observeRangeThumbWidth(el);
+      syncRangeThumbWidth(el);
+    }
+
+    if (el.classList.contains("eq10-slider") || el.classList.contains("tx-eq-v-slider")) {
+      const state = cur > 0 ? "boost" : (cur < 0 ? "cut" : "flat");
+      el.dataset.eqState = state;
+      const bandCol = el.closest(".eq10-band-col, .tx-eq-strip");
+      if (bandCol) bandCol.dataset.eqState = state;
+    }
+  }
+
+  function syncAllRangeControlIndicators(root = document) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    root.querySelectorAll('input[type="range"]').forEach(syncRangeControlIndicator);
+  }
+
+  // Programmatic API to override left/right colors on any horizontal slider (pass null/"" to restore theme default)
+  function setRangeSliderColors(target, leftColor, rightColor) {
+    const el = typeof target === "string" ? document.querySelector(target) : target;
+    if (!el || !el.style) return;
+    if (leftColor) {
+      el.style.setProperty("--slider-color-left", leftColor);
+    } else if (leftColor === null || leftColor === "") {
+      el.style.removeProperty("--slider-color-left");
+    }
+    if (rightColor) {
+      el.style.setProperty("--slider-color-right", rightColor);
+    } else if (rightColor === null || rightColor === "") {
+      el.style.removeProperty("--slider-color-right");
+    }
+  }
+
+  function initCompactControlIndicators() {
+    // Hook HTMLInputElement.prototype.value setter so programmatic slider updates also refresh --range-ratio / --range-pct
+    try {
+      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      if (desc && typeof desc.set === "function" && !HTMLInputElement.prototype.__proxRangeHooked) {
+        Object.defineProperty(HTMLInputElement.prototype, "value", {
+          configurable: true,
+          enumerable: desc.enumerable,
+          get: desc.get,
+          set(v) {
+            desc.set.call(this, v);
+            if (this.type === "range") {
+              syncRangeControlIndicator(this);
+            }
+          }
+        });
+        HTMLInputElement.prototype.__proxRangeHooked = true;
+      }
+    } catch (_) {}
+
+    document.addEventListener("pointerdown", (e) => {
+      if (e.target && e.target.type === "range") {
+        syncRangeControlIndicator(e.target);
+      }
+    }, { passive: true, capture: true });
+
+    document.addEventListener("input", (e) => {
+      if (e.target && e.target.type === "range") {
+        syncRangeControlIndicator(e.target);
+      }
+    }, { passive: true, capture: true });
+
+    document.addEventListener("change", (e) => {
+      if (e.target && e.target.type === "range") {
+        syncRangeControlIndicator(e.target);
+      }
+    }, { passive: true, capture: true });
+
+    window.addEventListener("resize", () => {
+      document.querySelectorAll('input[type="range"]').forEach((el) => syncRangeThumbWidth(el));
+    }, { passive: true });
+
+    // Auto-initialize dynamically inserted range sliders (TTS quick popover, ASL/YSF/ADN popovers, dynamic modals)
+    if (typeof MutationObserver !== "undefined" && document.body) {
+      const pendingThumbSync = new Set();
+      let thumbSyncRaf = 0;
+      const scheduleRangeSync = (sliderEl) => {
+        syncRangeControlIndicator(sliderEl);
+        pendingThumbSync.add(sliderEl);
+        if (!thumbSyncRaf) {
+          thumbSyncRaf = requestAnimationFrame(() => {
+            thumbSyncRaf = 0;
+            pendingThumbSync.forEach((el) => {
+              if (el && el.isConnected) {
+                syncRangeControlIndicator(el);
+              }
+            });
+            pendingThumbSync.clear();
+          });
+        }
+      };
+
+      const rangeDomObserver = new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+          if (!mutation.addedNodes || mutation.addedNodes.length === 0) continue;
+          for (const node of mutation.addedNodes) {
+            if (!node || node.nodeType !== 1) continue;
+            if (node.tagName === "INPUT") {
+              if (node.type === "range") scheduleRangeSync(node);
+            } else if (node.firstElementChild && typeof node.querySelectorAll === "function") {
+              const sliders = node.querySelectorAll('input[type="range"]');
+              if (sliders.length > 0) {
+                sliders.forEach(scheduleRangeSync);
+              }
+            }
+          }
+        }
+      });
+
+      rangeDomObserver.observe(document.body, { childList: true, subtree: true });
+    }
+
+    syncAllRangeControlIndicators();
+    window.syncAllRangeControlIndicators = syncAllRangeControlIndicators;
+    window.setRangeSliderColors = setRangeSliderColors;
+  }
+
   // Start initialization of all subsystems
+  initCompactControlIndicators();
   initAuth();
   initStationClocks();
   updateClocks();
@@ -483,6 +662,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initVolumeMute();
   initAudioRouting();
   initAudioDsp();
+  syncAllRangeControlIndicators();
   // syncActiveAudioRxPreset() is intentionally NOT called here.
   // It would read DOM sliders before the WebAudio graph is built (initSync runs on
   // first user interaction), resulting in stale/default EQ values being written to filters.

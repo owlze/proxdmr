@@ -271,6 +271,7 @@ class HotspotConfig(BaseModel):
     auto_record: bool = True
     allstar_node: str = "1999"
     allstar_always_online: bool = True
+    show_server_load_indicator: bool = True
     hidden: bool = False
     model_config = {"extra": "allow"}
 
@@ -329,8 +330,8 @@ class AppSettings(BaseModel):
     tts_speed: float = 1.0
     tts_auto_speed: bool = False
     tts_auto_speed_max: float = 1.40
-    tts_ducking_level: float = 0.80
-    tts_pause_ducking_level: float = 1.0
+    tts_ducking_level: float = 0.03
+    tts_pause_ducking_level: float = 0.13
     tts_mute_others: bool = True
     tts_announce_callsign: bool = False
     tts_skip_short_callsign: bool = True
@@ -354,6 +355,17 @@ class AppSettings(BaseModel):
     dstar_favorites: List[Dict[str, Any]] = Field(default_factory=list)
     svx_favorites: List[Dict[str, Any]] = Field(default_factory=list)
     model_config = {"extra": "allow"}
+
+    @field_validator("tts_ducking_level", "tts_pause_ducking_level", mode="before")
+    @classmethod
+    def _clamp_tts_ducking_levels(cls, v: Any) -> float:
+        try:
+            f = float(v)
+            if f > 1.0:
+                f = f / 100.0
+            return round(max(0.0, min(0.25, f)), 2)
+        except (ValueError, TypeError):
+            return 0.03
 
     @model_validator(mode="after")
     def _normalize_api_key_mode_flags(self) -> "AppSettings":

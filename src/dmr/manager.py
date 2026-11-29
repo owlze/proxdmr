@@ -260,6 +260,7 @@ class HotspotRuntime:
             "failed_cycles": getattr(self.client, "failed_cycles", 0) if self.client else 0,
             "collapsed": getattr(self.config, "collapsed", False),
             "hidden": getattr(self.config, "hidden", False),
+            "show_server_load_indicator": bool(getattr(self.config, "show_server_load_indicator", True)),
             "auto_tg_bm": getattr(self.config, "auto_tg_bm", True),
             "auto_record": getattr(self.config, "auto_record", False),
             "ts1": self.ts1.to_dict(),
@@ -1245,13 +1246,23 @@ class HotspotManager:
                     dstar_ref = str(found_dstar.get("designator") or "").strip().upper()
                 if not dstar_ref_name:
                     dstar_ref_name = str(found_dstar.get("name") or dstar_ref).strip()
+            if dstar_host:
+                cfg.dstar_host = dstar_host
+            if dstar_port:
+                cfg.dstar_port = dstar_port
+            if dstar_ref:
+                cfg.dstar_reflector = dstar_ref
+            if dstar_ref_name:
+                cfg.dstar_reflector_name = dstar_ref_name
 
-            runtime.client = DStarClientAdapter(self, cfg.id, cfg, user_id=user_id)
+            runtime.client = DStarClientAdapter(self, cfg.id, cfg, user_id=user_id, runtime=runtime)
         elif net_type == "svx":
             from dmr.svx_client import SVXClientAdapter
             from dmr.svx_directory import svx_dir_mgr
 
-            svx_host = str(getattr(cfg, "svx_host", "") or "").strip()
+            svx_host = str(getattr(cfg, "svx_host", "") or getattr(cfg, "bm_master_host", "") or "").strip()
+            if "brandmeister.network" in svx_host.lower():
+                svx_host = ""
             svx_port = int(getattr(cfg, "svx_port", 5300) or 5300)
             svx_srv_name = str(getattr(cfg, "svx_server_name", "") or "").strip()
 
@@ -1262,6 +1273,12 @@ class HotspotManager:
                     svx_port = int(found_svx.get("port") or 5300)
                 if not svx_srv_name:
                     svx_srv_name = str(found_svx.get("name") or svx_host).strip()
+            if svx_host:
+                cfg.svx_host = svx_host
+            if svx_port:
+                cfg.svx_port = svx_port
+            if svx_srv_name:
+                cfg.svx_server_name = svx_srv_name
 
             runtime.client = SVXClientAdapter(self, cfg.id, cfg, user_id=user_id)
         else:
@@ -1771,10 +1788,10 @@ class HotspotManager:
     def create_hotspot(self, cfg: HotspotConfig, user_id: Optional[int] = None) -> HotspotRuntime:
         uid = user_id if user_id is not None else self.active_user_id
         settings = self.user_settings.get(uid, self.settings)
+        rt = self._init_runtime(cfg, user_id=uid)
         settings.hotspots.append(cfg)
         if uid == 1:
             save_app_settings(settings)
-        rt = self._init_runtime(cfg, user_id=uid)
         self._trigger_adn_sync_for_runtime(rt)
         self._notify_async({"type": "hotspot_created", "hotspot": rt.to_dict(), "user_id": uid}, user_id=uid)
         return rt
@@ -1876,6 +1893,28 @@ class HotspotManager:
         for hs_cfg in settings.hotspots:
             if hs_cfg.id == hotspot_id or hs_cfg.id == rt.config.id:
                 hs_cfg.autoconnect = enabled
+                break
+        if uid == 1:
+            save_app_settings(settings)
+        self._notify_async({"type": "hotspot_updated", "hotspot": rt.to_dict(), "user_id": uid}, user_id=uid)
+        return True
+
+    async def set_hotspot_show_server_load(self, hotspot_id: str, enabled: bool, user_id: Optional[int] = None) -> bool:
+        uid = user_id if user_id is not None else self.active_user_id
+        rt = self.get_runtime(uid, hotspot_id)
+        if not rt and (hotspot_id in ("default", "active")):
+            rt = self.get_active_runtime(uid)
+            if rt:
+                hotspot_id = rt.config.id
+        if not rt:
+            return False
+        hotspot_id = rt.config.id
+        val = bool(enabled)
+        rt.config.show_server_load_indicator = val
+        settings = self.user_settings.get(uid, self.settings)
+        for hs_cfg in settings.hotspots:
+            if hs_cfg.id == hotspot_id or hs_cfg.id == rt.config.id:
+                hs_cfg.show_server_load_indicator = val
                 break
         if uid == 1:
             save_app_settings(settings)

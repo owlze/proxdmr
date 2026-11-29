@@ -7,7 +7,7 @@
 import { safeEscapeHtml, isoToEmoji, getLocalizedCountryName } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
 import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.614';
-import { ws } from '../network/ws.js?v=2.9.826';
+import { ws } from '../network/ws.js?v=2.9.842';
 
 // Accessors for app functions and state
 const resolveHotspotId = (id) => (window.resolveHotspotId ? window.resolveHotspotId(id) : id);
@@ -990,6 +990,8 @@ export async function selectBmBenchmarkServer(serverHost, serverTitle, serverPor
       if (editHsAutoconnect) payload.autoconnect = editHsAutoconnect.checked;
       const editHsAutoTgBm = document.getElementById("editHsAutoTgBm");
       if (editHsAutoTgBm) payload.auto_tg_bm = editHsAutoTgBm.checked;
+      const editHsShowServerLoad = document.getElementById("editHsShowServerLoad");
+      if (editHsShowServerLoad) payload.show_server_load_indicator = editHsShowServerLoad.checked;
     }
 
     const resp = await fetch(`/api/hotspots/${cid}?reconnect=1`, {

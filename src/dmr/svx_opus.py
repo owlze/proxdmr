@@ -90,7 +90,8 @@ def _setup_signatures(lib: ctypes.CDLL):
     ]
     lib.opus_encode.restype = ctypes.c_int
 
-    # Variable argument ctl
+    # Variable argument ctl (explicit c_void_p first arg prevents 64-bit pointer truncation to 32-bit int!)
+    lib.opus_encoder_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int32]
     lib.opus_encoder_ctl.restype = ctypes.c_int
 
 
@@ -127,11 +128,12 @@ class SvxOpusCodec:
                     self.enc = None
 
                 if self.enc:
+                    enc_ptr = ctypes.c_void_p(self.enc)
                     # Set bitrate to 20 kbps (standard for SVXReflector)
-                    self.lib.opus_encoder_ctl(self.enc, OPUS_SET_BITRATE_REQUEST, ctypes.c_int(self.bitrate))
-                    self.lib.opus_encoder_ctl(self.enc, OPUS_SET_VBR_REQUEST, ctypes.c_int(1))
-                    self.lib.opus_encoder_ctl(self.enc, OPUS_SET_SIGNAL_REQUEST, ctypes.c_int(OPUS_SIGNAL_VOICE))
-                    self.lib.opus_encoder_ctl(self.enc, OPUS_SET_COMPLEXITY_REQUEST, ctypes.c_int(5))
+                    self.lib.opus_encoder_ctl(enc_ptr, OPUS_SET_BITRATE_REQUEST, ctypes.c_int32(self.bitrate))
+                    self.lib.opus_encoder_ctl(enc_ptr, OPUS_SET_VBR_REQUEST, ctypes.c_int32(1))
+                    self.lib.opus_encoder_ctl(enc_ptr, OPUS_SET_SIGNAL_REQUEST, ctypes.c_int32(OPUS_SIGNAL_VOICE))
+                    self.lib.opus_encoder_ctl(enc_ptr, OPUS_SET_COMPLEXITY_REQUEST, ctypes.c_int32(5))
 
                 if self.dec and self.enc:
                     self.is_ready = True

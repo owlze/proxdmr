@@ -474,6 +474,68 @@
     return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  let lastSavedDemoEnabled = false;
+  let demoWarningConfirmed = false;
+
+  function openDemoWarningModal({ infoOnly = false, onConfirm = null, onCancel = null } = {}) {
+    const modal = document.getElementById('adminDemoWarningModal');
+    if (!modal) {
+      if (typeof onConfirm === 'function') onConfirm();
+      return;
+    }
+    const cancelBtn = document.getElementById('adminDemoWarnCancelBtn');
+    const confirmBtn = document.getElementById('adminDemoWarnConfirmBtn');
+    const closeBtn = document.getElementById('adminDemoWarnCloseBtn');
+
+    if (window.I18N && typeof window.I18N.apply === 'function') {
+      window.I18N.apply(modal);
+    }
+
+    if (cancelBtn) {
+      cancelBtn.style.display = infoOnly ? 'none' : '';
+    }
+    if (confirmBtn) {
+      confirmBtn.textContent = infoOnly
+        ? (window.t ? window.t('dialog.close', {}, 'Закрыть') : 'Закрыть')
+        : (window.t ? window.t('demo.admin_warn_confirm_btn', {}, 'Я понимаю риски, включить демо') : 'Я понимаю риски, включить демо');
+    }
+
+    const cleanup = () => {
+      modal.classList.remove('open');
+      modal.onclick = null;
+      if (cancelBtn) cancelBtn.onclick = null;
+      if (confirmBtn) confirmBtn.onclick = null;
+      if (closeBtn) closeBtn.onclick = null;
+      document.removeEventListener('keydown', onKeyDown);
+    };
+
+    const handleCancel = () => {
+      cleanup();
+      if (typeof onCancel === 'function') onCancel();
+    };
+
+    const handleConfirm = () => {
+      cleanup();
+      if (typeof onConfirm === 'function') onConfirm();
+    };
+
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        handleCancel();
+      }
+    };
+
+    if (cancelBtn) cancelBtn.onclick = handleCancel;
+    if (closeBtn) closeBtn.onclick = handleCancel;
+    if (confirmBtn) confirmBtn.onclick = handleConfirm;
+    modal.onclick = (ev) => {
+      if (ev.target === modal) handleCancel();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    modal.classList.add('open');
+  }
+
   async function loadDemoSettings() {
     const block = document.getElementById('adminDemoSettingsBlock');
     if (!block) return;
@@ -495,7 +557,10 @@
       const countEl = document.getElementById('adminDemoActiveCount');
       const maxEl = document.getElementById('adminDemoMaxBadge');
 
-      if (chkEnabled) chkEnabled.checked = Boolean(cfg.enabled);
+      lastSavedDemoEnabled = Boolean(cfg.enabled);
+      demoWarningConfirmed = lastSavedDemoEnabled;
+
+      if (chkEnabled) chkEnabled.checked = lastSavedDemoEnabled;
       if (inMax) inMax.value = (cfg.max_sessions !== undefined && cfg.max_sessions !== null) ? cfg.max_sessions : 10;
       if (inMin) inMin.value = (cfg.session_minutes !== undefined && cfg.session_minutes !== null) ? cfg.session_minutes : 10;
       if (inCd) inCd.value = (cfg.cooldown_seconds !== undefined && cfg.cooldown_seconds !== null) ? cfg.cooldown_seconds : 60;
@@ -513,7 +578,37 @@
     if (!saveDemoBtn || saveDemoBtn._wired) return;
     saveDemoBtn._wired = true;
 
-    saveDemoBtn.addEventListener('click', async () => {
+    const chkEnabledEl = document.getElementById('adminDemoEnabled');
+    if (chkEnabledEl && !chkEnabledEl._warnWired) {
+      chkEnabledEl._warnWired = true;
+      chkEnabledEl.addEventListener('change', () => {
+        if (chkEnabledEl.checked && !lastSavedDemoEnabled && !demoWarningConfirmed) {
+          openDemoWarningModal({
+            infoOnly: false,
+            onConfirm: () => {
+              demoWarningConfirmed = true;
+              chkEnabledEl.checked = true;
+            },
+            onCancel: () => {
+              demoWarningConfirmed = false;
+              chkEnabledEl.checked = false;
+            },
+          });
+        } else if (!chkEnabledEl.checked) {
+          demoWarningConfirmed = false;
+        }
+      });
+    }
+
+    const showWarnBtn = document.getElementById('adminDemoShowWarningBtn');
+    if (showWarnBtn && !showWarnBtn._wired) {
+      showWarnBtn._wired = true;
+      showWarnBtn.addEventListener('click', () => {
+        openDemoWarningModal({ infoOnly: true });
+      });
+    }
+
+    const executeSaveDemo = async () => {
       const statusMsg = document.getElementById('adminDemoStatusMsg');
       const chkEnabled = document.getElementById('adminDemoEnabled');
       const inMax = document.getElementById('adminDemoMaxSessions');
@@ -546,6 +641,8 @@
         });
         const data = await res.json();
         if (res.ok) {
+          lastSavedDemoEnabled = Boolean(payload.enabled);
+          demoWarningConfirmed = lastSavedDemoEnabled;
           if (statusMsg) {
             const successTxt = (window.t ? window.t('demo.saved_success', {}, 'Параметры демо успешно сохранены') : 'Параметры демо успешно сохранены');
             statusMsg.textContent = successTxt;
@@ -569,6 +666,25 @@
           if (statusMsg) statusMsg.textContent = '';
         }, 3500);
       }
+    };
+
+    saveDemoBtn.addEventListener('click', async () => {
+      const chkEnabled = document.getElementById('adminDemoEnabled');
+      if (chkEnabled && chkEnabled.checked && !lastSavedDemoEnabled && !demoWarningConfirmed) {
+        openDemoWarningModal({
+          infoOnly: false,
+          onConfirm: () => {
+            demoWarningConfirmed = true;
+            executeSaveDemo();
+          },
+          onCancel: () => {
+            demoWarningConfirmed = false;
+            chkEnabled.checked = false;
+          },
+        });
+        return;
+      }
+      await executeSaveDemo();
     });
   }
 

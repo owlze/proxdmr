@@ -134,6 +134,22 @@ export   class RecordingsManager {
       this.inputMinDuration = document.getElementById("recMinDurationInput");
       this.inputQuotaGb = document.getElementById("recQuotaGbInput");
 
+      // Mirrored Player / Recording Settings Elements inside Settings -> General
+      this.genRecFrame = document.getElementById("generalRecSettingsFrame");
+      this.genRecToggle = document.getElementById("generalRecSettingsToggle");
+      this.genRecBody = document.getElementById("generalRecSettingsBody");
+      this.genRecChevron = document.getElementById("generalRecSettingsChevron");
+      this.genOptAutoRecord = document.getElementById("genRecOptAutoRecord");
+      this.genOptAgcRec = document.getElementById("genRecOptAgcRec");
+      this.genOptSeamBeep = document.getElementById("genRecOptSeamBeep");
+      this.genInputSeamBeepPattern = document.getElementById("genRecSeamBeepPattern");
+      this.genBtnTestSeamBeep = document.getElementById("btnGenTestSeamBeep");
+      this.genOptAutoCleanup = document.getElementById("genRecOptAutoCleanup");
+      this.genInputMinDuration = document.getElementById("genRecMinDurationInput");
+      this.genInputQuotaGb = document.getElementById("genRecQuotaGbInput");
+      this.genClearAllBtn = document.getElementById("genRecClearAllBtn");
+      this._generalRecSettingsDirty = false;
+
       // Offline Transcribe Confirmation Modal Elements
       this.offlineTranscribeModal = document.getElementById("offlineTranscribeModal");
       this.closeOfflineTranscribeBtn = document.getElementById("btnCloseOfflineTranscribeModal");
@@ -153,8 +169,10 @@ export   class RecordingsManager {
       this.playbackRate = (!isNaN(savedSpeed) && savedSpeed > 0) ? savedSpeed : 1.0;
 
       this.initEvents();
+      this.initGeneralRecSettingsMirror();
       this.preloadRecordedCallIds();
       this.loadStats();
+      this.refreshSettingsFromServer();
       this.checkOfflineTranscribeStatus();
     }
 
@@ -3257,26 +3275,163 @@ export   class RecordingsManager {
       } catch (_) {}
     }
 
+    initGeneralRecSettingsMirror() {
+      if (this.genRecFrame && this.genRecToggle && !this.genRecToggle._wired) {
+        this.genRecToggle._wired = true;
+        const savedState = localStorage.getItem("proxdmr_gen_rec_frame_collapsed");
+        if (savedState === "false") {
+          this.genRecFrame.classList.remove("collapsed");
+          if (this.genRecBody) this.genRecBody.style.display = "flex";
+          if (this.genRecChevron) this.genRecChevron.style.transform = "rotate(0deg)";
+        } else {
+          this.genRecFrame.classList.add("collapsed");
+          if (this.genRecBody) this.genRecBody.style.display = "none";
+          if (this.genRecChevron) this.genRecChevron.style.transform = "rotate(-90deg)";
+        }
+
+        this.genRecToggle.addEventListener("click", () => {
+          const isNowCollapsed = this.genRecFrame.classList.toggle("collapsed");
+          if (this.genRecBody) this.genRecBody.style.display = isNowCollapsed ? "none" : "flex";
+          if (this.genRecChevron) this.genRecChevron.style.transform = isNowCollapsed ? "rotate(-90deg)" : "rotate(0deg)";
+          localStorage.setItem("proxdmr_gen_rec_frame_collapsed", isNowCollapsed ? "true" : "false");
+          if (!isNowCollapsed && !this._generalRecSettingsDirty) {
+            this.refreshSettingsFromServer();
+          }
+        });
+      }
+
+      const markGenDirty = () => {
+        this._generalRecSettingsDirty = true;
+      };
+
+      const bindCheckboxMirror = (genEl, modalEl, onAfterSync = null) => {
+        if (genEl && !genEl._mirrorWired) {
+          genEl._mirrorWired = true;
+          genEl.addEventListener("change", () => {
+            if (modalEl) modalEl.checked = genEl.checked;
+            markGenDirty();
+            if (onAfterSync) onAfterSync();
+          });
+        }
+        if (modalEl && !modalEl._mirrorWired) {
+          modalEl._mirrorWired = true;
+          modalEl.addEventListener("change", () => {
+            if (genEl) genEl.checked = modalEl.checked;
+            if (onAfterSync) onAfterSync();
+          });
+        }
+      };
+
+      const bindValueMirror = (genEl, modalEl, onGenChange = null) => {
+        if (genEl && !genEl._mirrorWired) {
+          genEl._mirrorWired = true;
+          genEl.addEventListener("input", () => {
+            if (modalEl) modalEl.value = genEl.value;
+            markGenDirty();
+          });
+          genEl.addEventListener("change", () => {
+            if (modalEl) modalEl.value = genEl.value;
+            markGenDirty();
+            if (onGenChange) onGenChange();
+          });
+        }
+        if (modalEl && !modalEl._mirrorWired) {
+          modalEl._mirrorWired = true;
+          modalEl.addEventListener("input", () => {
+            if (genEl) genEl.value = modalEl.value;
+          });
+          modalEl.addEventListener("change", () => {
+            if (genEl) genEl.value = modalEl.value;
+          });
+        }
+      };
+
+      const syncSeamOpacity = () => {
+        const isSeamOn = this.optSeamBeep ? this.optSeamBeep.checked : (this.genOptSeamBeep ? this.genOptSeamBeep.checked : true);
+        if (this.inputSeamBeepPattern) this.inputSeamBeepPattern.style.opacity = isSeamOn ? "1" : "0.55";
+        if (this.genInputSeamBeepPattern) this.genInputSeamBeepPattern.style.opacity = isSeamOn ? "1" : "0.55";
+      };
+
+      bindCheckboxMirror(this.genOptAutoRecord, this.optAutoRecord);
+      bindCheckboxMirror(this.genOptAgcRec, this.optAgcRec);
+      bindCheckboxMirror(this.genOptSeamBeep, this.optSeamBeep, syncSeamOpacity);
+      bindValueMirror(this.genInputSeamBeepPattern, this.inputSeamBeepPattern);
+      bindCheckboxMirror(this.genOptAutoCleanup, this.optAutoCleanup);
+      bindValueMirror(this.genInputMinDuration, this.inputMinDuration);
+      bindValueMirror(this.genInputQuotaGb, this.inputQuotaGb, () => {
+        this._validateQuotaInputOnIncrease();
+      });
+
+      if (this.genBtnTestSeamBeep && !this.genBtnTestSeamBeep._wired) {
+        this.genBtnTestSeamBeep._wired = true;
+        this.genBtnTestSeamBeep.addEventListener("click", async (e) => {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          if (this.inputSeamBeepPattern && this.genInputSeamBeepPattern) {
+            this.inputSeamBeepPattern.value = this.genInputSeamBeepPattern.value;
+          }
+          this.genBtnTestSeamBeep.classList.add("is-playing");
+          try {
+            await this.playSeamBeep({ forceTest: true });
+          } finally {
+            this.genBtnTestSeamBeep.classList.remove("is-playing");
+          }
+        });
+      }
+
+      if (this.genClearAllBtn && !this.genClearAllBtn._wired) {
+        this.genClearAllBtn._wired = true;
+        this.genClearAllBtn.addEventListener("click", (e) => {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+          this.clearAllRecordings();
+        });
+      }
+    }
+
     _populateSettingsForm(s) {
       if (!s) return;
       if (s.auto_record !== undefined && typeof window !== "undefined") {
         window.__proxdmrGlobalAutoRecord = Boolean(s.auto_record);
         window.__proxdmrRecSettingsLoaded = true;
       }
-      if (this.optAutoRecord && s.auto_record !== undefined) this.optAutoRecord.checked = Boolean(s.auto_record);
-      if (this.optAgcRec) this.optAgcRec.checked = s.agc_rec !== undefined ? Boolean(s.agc_rec) : true;
-      if (this.optSeamBeep && s.seam_beep !== undefined) this.optSeamBeep.checked = Boolean(s.seam_beep);
-      if (this.inputSeamBeepPattern && s.seam_beep_pattern !== undefined) {
-        this.inputSeamBeepPattern.value = s.seam_beep_pattern || DEFAULT_ROGER_BEEP_PATTERN;
+      if (s.auto_record !== undefined) {
+        const autoRecBool = Boolean(s.auto_record);
+        if (this.optAutoRecord) this.optAutoRecord.checked = autoRecBool;
+        if (this.genOptAutoRecord) this.genOptAutoRecord.checked = autoRecBool;
       }
-      if (this.inputSeamBeepPattern && this.optSeamBeep) {
-        this.inputSeamBeepPattern.style.opacity = this.optSeamBeep.checked ? "1" : "0.55";
+      const agcRecBool = s.agc_rec !== undefined ? Boolean(s.agc_rec) : true;
+      if (this.optAgcRec) this.optAgcRec.checked = agcRecBool;
+      if (this.genOptAgcRec) this.genOptAgcRec.checked = agcRecBool;
+
+      if (s.seam_beep !== undefined) {
+        const seamBool = Boolean(s.seam_beep);
+        if (this.optSeamBeep) this.optSeamBeep.checked = seamBool;
+        if (this.genOptSeamBeep) this.genOptSeamBeep.checked = seamBool;
       }
-      if (this.optAutoCleanup && s.auto_cleanup !== undefined) this.optAutoCleanup.checked = Boolean(s.auto_cleanup);
-      if (this.inputMinDuration) {
-        const parsedMinDur = Number(s.min_duration_sec);
-        this.inputMinDuration.value = (Number.isFinite(parsedMinDur) && parsedMinDur > 0) ? parsedMinDur : 2.0;
+      if (s.seam_beep_pattern !== undefined) {
+        const seamPat = s.seam_beep_pattern || DEFAULT_ROGER_BEEP_PATTERN;
+        if (this.inputSeamBeepPattern) this.inputSeamBeepPattern.value = seamPat;
+        if (this.genInputSeamBeepPattern) this.genInputSeamBeepPattern.value = seamPat;
       }
+      const seamOpacity = (this.optSeamBeep ? this.optSeamBeep.checked : (this.genOptSeamBeep ? this.genOptSeamBeep.checked : true)) ? "1" : "0.55";
+      if (this.inputSeamBeepPattern) this.inputSeamBeepPattern.style.opacity = seamOpacity;
+      if (this.genInputSeamBeepPattern) this.genInputSeamBeepPattern.style.opacity = seamOpacity;
+
+      if (s.auto_cleanup !== undefined) {
+        const cleanupBool = Boolean(s.auto_cleanup);
+        if (this.optAutoCleanup) this.optAutoCleanup.checked = cleanupBool;
+        if (this.genOptAutoCleanup) this.genOptAutoCleanup.checked = cleanupBool;
+      }
+      const parsedMinDur = Number(s.min_duration_sec);
+      const safeMinDur = (Number.isFinite(parsedMinDur) && parsedMinDur > 0) ? parsedMinDur : 2.0;
+      if (this.inputMinDuration) this.inputMinDuration.value = safeMinDur;
+      if (this.genInputMinDuration) this.genInputMinDuration.value = safeMinDur;
+
       if (s.max_storage_mb !== undefined && s.max_storage_mb !== null && Number(s.max_storage_mb) > 0) {
         this._savedQuotaMb = Number(s.max_storage_mb);
       } else if (s.max_storage_gb !== undefined && s.max_storage_gb !== null && Number(s.max_storage_gb) > 0) {
@@ -3290,14 +3445,14 @@ export   class RecordingsManager {
       if (s.max_allowed_quota_mb !== undefined && s.max_allowed_quota_mb !== null) {
         this._maxAllowedQuotaMb = Number(s.max_allowed_quota_mb) || 0;
       }
-      if (this.inputQuotaGb) {
-        const hasGb = (s.max_storage_gb !== undefined && s.max_storage_gb !== null && Number(s.max_storage_gb) > 0);
-        const hasMb = (s.max_storage_mb !== undefined && s.max_storage_mb !== null && Number(s.max_storage_mb) > 0);
-        const gbVal = hasGb
-          ? Number(s.max_storage_gb)
-          : (hasMb ? Number((Number(s.max_storage_mb) / 1024).toFixed(2)) : Number((500 / 1024).toFixed(2)));
-        this.inputQuotaGb.value = gbVal;
-      }
+      const hasGb = (s.max_storage_gb !== undefined && s.max_storage_gb !== null && Number(s.max_storage_gb) > 0);
+      const hasMb = (s.max_storage_mb !== undefined && s.max_storage_mb !== null && Number(s.max_storage_mb) > 0);
+      const gbVal = hasGb
+        ? Number(s.max_storage_gb)
+        : (hasMb ? Number((Number(s.max_storage_mb) / 1024).toFixed(2)) : Number((500 / 1024).toFixed(2)));
+      if (this.inputQuotaGb) this.inputQuotaGb.value = gbVal;
+      if (this.genInputQuotaGb) this.genInputQuotaGb.value = gbVal;
+      this._generalRecSettingsDirty = false;
     }
 
     _formatQuotaClampedToast(appliedMb, freeMb) {
@@ -3309,8 +3464,9 @@ export   class RecordingsManager {
     }
 
     _validateQuotaInputOnIncrease() {
-      if (!this.inputQuotaGb) return null;
-      const rawGb = parseFloat(this.inputQuotaGb.value);
+      const quotaEl = this.inputQuotaGb || this.genInputQuotaGb;
+      if (!quotaEl) return null;
+      const rawGb = parseFloat(quotaEl.value);
       if (isNaN(rawGb) || rawGb <= 0) return null;
       const reqMb = Math.round(rawGb * 1024);
       const prevMb = (Number(this._savedQuotaMb) > 0) ? Number(this._savedQuotaMb) : 500;
@@ -3318,7 +3474,8 @@ export   class RecordingsManager {
       const freeMb = Number(this._diskFreeMb) || 0;
       if (maxAllowedMb > 0 && freeMb > 0 && reqMb > prevMb && reqMb > maxAllowedMb) {
         const clampedGb = Number((maxAllowedMb / 1024).toFixed(2));
-        this.inputQuotaGb.value = clampedGb;
+        if (this.inputQuotaGb) this.inputQuotaGb.value = clampedGb;
+        if (this.genInputQuotaGb) this.genInputQuotaGb.value = clampedGb;
         this._lastClientClampedMb = maxAllowedMb;
         showToast(this._formatQuotaClampedToast(maxAllowedMb, freeMb), 5500);
         return maxAllowedMb;
@@ -3327,11 +3484,7 @@ export   class RecordingsManager {
       return null;
     }
 
-    async openSettingsModal() {
-      if (!this.settingsModal) return;
-      this.settingsModal.style.display = "flex";
-      this.settingsModal.classList.add("active");
-      this._lastClientClampedMb = null;
+    async refreshSettingsFromServer() {
       // Pre-fill immediately from local cache if present
       try {
         const cached = localStorage.getItem("proxdmr_rec_settings");
@@ -3356,6 +3509,14 @@ export   class RecordingsManager {
       }
     }
 
+    async openSettingsModal() {
+      if (!this.settingsModal) return;
+      this.settingsModal.style.display = "flex";
+      this.settingsModal.classList.add("active");
+      this._lastClientClampedMb = null;
+      await this.refreshSettingsFromServer();
+    }
+
     closeSettingsModal() {
       stopLocalRogerBeep();
       if (this.settingsModal) {
@@ -3364,19 +3525,22 @@ export   class RecordingsManager {
       }
     }
 
-    async saveSettings() {
+    async saveSettings(options = {}) {
+      const { silent = false, closeModal = true } = options || {};
       const clampedNowMb = this._validateQuotaInputOnIncrease();
       const parsedGb = this.inputQuotaGb ? parseFloat(this.inputQuotaGb.value) : NaN;
       const isQuotaUnset = !Number.isFinite(parsedGb) || parsedGb <= 0;
       const defaultGb500 = Number((500 / 1024).toFixed(2));
       const rawGb = isQuotaUnset ? defaultGb500 : parsedGb;
-      if (isQuotaUnset && this.inputQuotaGb) {
-        this.inputQuotaGb.value = defaultGb500;
+      if (isQuotaUnset) {
+        if (this.inputQuotaGb) this.inputQuotaGb.value = defaultGb500;
+        if (this.genInputQuotaGb) this.genInputQuotaGb.value = defaultGb500;
       }
       const parsedMinDur = this.inputMinDuration ? parseFloat(this.inputMinDuration.value) : NaN;
       const minDurSec = (Number.isFinite(parsedMinDur) && parsedMinDur > 0) ? parsedMinDur : 2.0;
-      if ((!Number.isFinite(parsedMinDur) || parsedMinDur <= 0) && this.inputMinDuration) {
-        this.inputMinDuration.value = 2.0;
+      if (!Number.isFinite(parsedMinDur) || parsedMinDur <= 0) {
+        if (this.inputMinDuration) this.inputMinDuration.value = 2.0;
+        if (this.genInputMinDuration) this.genInputMinDuration.value = 2.0;
       }
       const payload = {
         auto_record: this.optAutoRecord ? this.optAutoRecord.checked : true,
@@ -3418,18 +3582,24 @@ export   class RecordingsManager {
           }
           if (res.quota_clamped) {
             showToast(this._formatQuotaClampedToast(res.applied_mb || res.max_allowed_mb, res.free_disk_mb || 0), 5500);
-          } else {
+          } else if (!silent) {
             showToast(window.t ? window.t("player.settings_saved", {}, "✓ Recording settings saved") : "✓ Recording settings saved", 2500);
           }
           this._lastClientClampedMb = null;
-          this.closeSettingsModal();
+          this._generalRecSettingsDirty = false;
+          if (closeModal) {
+            this.closeSettingsModal();
+          }
           this.loadStats();
+          return true;
         } else {
           showToast(window.t ? window.t("player.settings_save_err", {}, "⚠️ Error saving settings") : "⚠️ Error saving settings", 3000);
+          return false;
         }
       } catch (err) {
         console.error("[RECORDINGS] Error saving settings:", err);
         showToast(window.t ? window.t("player.settings_save_err", {}, "⚠️ Error saving settings") : "⚠️ Error saving settings", 3000);
+        return false;
       }
     }
 

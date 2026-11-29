@@ -46,7 +46,7 @@ try:
     import alerts_config
     from ssl_helper import ensure_ssl_certificates
     from transcriber import GeminiTranscriberService, get_tts_test_phrase
-    from demo_mode import demo_manager, mask_hotspot_dict_for_demo, mask_hotspots_list_for_demo, mask_settings_for_demo, mask_call_entry_for_demo
+    from demo_mode import demo_manager, is_demo_blocked_hotspot_obj, mask_hotspot_dict_for_demo, mask_hotspots_list_for_demo, mask_settings_for_demo, mask_call_entry_for_demo
     from version import APP_VERSION, APP_VERSION_DATE, APK_VERSION, APK_VERSION_DATE, get_apk_filename
     from auth import hash_password, verify_password, create_jwt, verify_jwt, validate_login, validate_password, JWT_EXPIRY_DAYS_REMEMBER, LOGIN_MIN_LENGTH, LOGIN_MAX_LENGTH
     from database import (
@@ -90,7 +90,7 @@ except ImportError:
     from src import alerts_config
     from src.ssl_helper import ensure_ssl_certificates
     from src.transcriber import GeminiTranscriberService, get_tts_test_phrase
-    from src.demo_mode import demo_manager, mask_hotspot_dict_for_demo, mask_hotspots_list_for_demo, mask_settings_for_demo, mask_call_entry_for_demo
+    from src.demo_mode import demo_manager, is_demo_blocked_hotspot_obj, mask_hotspot_dict_for_demo, mask_hotspots_list_for_demo, mask_settings_for_demo, mask_call_entry_for_demo
     from src.version import APP_VERSION, APP_VERSION_DATE, APK_VERSION, APK_VERSION_DATE, get_apk_filename
     from src.auth import hash_password, verify_password, create_jwt, verify_jwt, validate_login, validate_password, JWT_EXPIRY_DAYS_REMEMBER, LOGIN_MIN_LENGTH, LOGIN_MAX_LENGTH
     from src.database import (
@@ -242,15 +242,43 @@ async def broadcast_user_json(user_id: int, data: dict, exclude: Optional[WebSoc
     targets = [ws for ws in list(sockets) if ws != exclude and ws.client_state == WebSocketState.CONNECTED]
     if not targets:
         return
+    has_demo_targets = any(ws in demo_ws_clients for ws in targets)
+    if has_demo_targets:
+        skip_demo = False
+        hs_obj = data.get("hotspot")
+        if isinstance(hs_obj, dict) and is_demo_blocked_hotspot_obj(hs_obj):
+            skip_demo = True
+        else:
+            ev_hid = data.get("hotspot_id")
+            if ev_hid and hasattr(hotspot_manager, "get_runtime"):
+                ev_rt = hotspot_manager.get_runtime(user_id, str(ev_hid))
+                if ev_rt and is_demo_blocked_hotspot_obj(ev_rt):
+                    skip_demo = True
+            elif isinstance(data.get("call"), dict):
+                c_dict = data["call"]
+                c_nt = c_dict.get("network_type")
+                if c_nt and is_demo_blocked_hotspot_obj({"network_type": c_nt}):
+                    skip_demo = True
+                elif c_dict.get("hotspot_id") and hasattr(hotspot_manager, "get_runtime"):
+                    c_rt = hotspot_manager.get_runtime(user_id, str(c_dict["hotspot_id"]))
+                    if c_rt and is_demo_blocked_hotspot_obj(c_rt):
+                        skip_demo = True
+        if skip_demo:
+            targets = [ws for ws in targets if ws not in demo_ws_clients]
+            if not targets:
+                return
+            has_demo_targets = False
     msg_normal = json.dumps(data)
     msg_demo = None
-    if any(ws in demo_ws_clients for ws in targets):
-        if isinstance(data.get("hotspot"), dict) or isinstance(data.get("hotspots"), list):
+    if has_demo_targets:
+        if isinstance(data.get("hotspot"), dict) or isinstance(data.get("hotspots"), list) or isinstance(data.get("call"), dict):
             demo_data = dict(data)
             if isinstance(demo_data.get("hotspot"), dict):
                 demo_data["hotspot"] = mask_hotspot_dict_for_demo(demo_data["hotspot"])
             if isinstance(demo_data.get("hotspots"), list):
                 demo_data["hotspots"] = mask_hotspots_list_for_demo(demo_data["hotspots"])
+            if isinstance(demo_data.get("call"), dict):
+                demo_data["call"] = mask_call_entry_for_demo(demo_data["call"])
             msg_demo = json.dumps(demo_data)
     results = await asyncio.gather(*[
         _send_ws_text(ws, (msg_demo if (msg_demo and ws in demo_ws_clients) else msg_normal))
@@ -303,8 +331,23 @@ def dispatch_user_audio(user_id: int, data: bytes, exclude: Optional[WebSocket] 
     sockets = user_clients.get(user_id)
     if not sockets:
         return
+    skip_demo_audio = False
+    if demo_ws_clients and isinstance(data, (bytes, bytearray)) and len(data) >= 3:
+        if any(ws in demo_ws_clients for ws in sockets):
+            hid_len = data[1]
+            if 1 <= hid_len <= 64 and len(data) >= 2 + hid_len:
+                try:
+                    pkt_hid = bytes(data[2:2 + hid_len]).decode("utf-8", errors="ignore")
+                    if pkt_hid and hasattr(hotspot_manager, "get_runtime"):
+                        pkt_rt = hotspot_manager.get_runtime(user_id, pkt_hid)
+                        if pkt_rt and is_demo_blocked_hotspot_obj(pkt_rt):
+                            skip_demo_audio = True
+                except Exception:
+                    pass
     for ws in list(sockets):
         if ws == exclude:
+            continue
+        if skip_demo_audio and ws in demo_ws_clients:
             continue
         cid = ws_client_instance_map.get(ws)
         if cid and cid in active_parrot_sessions:
@@ -425,8 +468,8 @@ transcriber_service.configure(
     tts_speed=getattr(app_settings, "tts_speed", 1.0),
     tts_auto_speed=getattr(app_settings, "tts_auto_speed", False),
     tts_auto_speed_max=getattr(app_settings, "tts_auto_speed_max", 1.40),
-    tts_ducking_level=getattr(app_settings, "tts_ducking_level", 0.80),
-    tts_pause_ducking_level=getattr(app_settings, "tts_pause_ducking_level", 1.0),
+    tts_ducking_level=getattr(app_settings, "tts_ducking_level", 0.03),
+    tts_pause_ducking_level=getattr(app_settings, "tts_pause_ducking_level", 0.13),
     tts_mute_others=getattr(app_settings, "tts_mute_others", True),
     tts_announce_callsign=getattr(app_settings, "tts_announce_callsign", False),
     tts_skip_short_callsign=getattr(app_settings, "tts_skip_short_callsign", True),
@@ -837,12 +880,24 @@ async def _get_user_state_cached(user_id: int):
     return blocked, role
 
 
-def _is_asl_hotspot_obj(rt_or_cfg) -> bool:
-    if not rt_or_cfg:
+def _is_demo_blocked_hotspot_obj(rt_or_cfg) -> bool:
+    """Возвращает True, если хотспот не входит в белый список демо-режима (DMR-сети и M17)."""
+    return is_demo_blocked_hotspot_obj(rt_or_cfg)
+
+
+def _is_demo_blocked_call_entry(user_id: int, entry_dict: dict) -> bool:
+    """Возвращает True, если запись истории звонков относится к запрещённой в демо-режиме сети."""
+    if not isinstance(entry_dict, dict):
         return False
-    cfg = getattr(rt_or_cfg, "config", rt_or_cfg)
-    nt = getattr(cfg, "network_type", None) if not isinstance(cfg, dict) else cfg.get("network_type")
-    return str(nt or "").strip().lower() == "allstar"
+    nt = entry_dict.get("network_type")
+    if nt and is_demo_blocked_hotspot_obj({"network_type": nt}):
+        return True
+    hid = str(entry_dict.get("hotspot_id") or "").strip()
+    if hid and hasattr(hotspot_manager, "get_runtime"):
+        rt = hotspot_manager.get_runtime(user_id, hid)
+        if rt and is_demo_blocked_hotspot_obj(rt):
+            return True
+    return False
 
 
 async def _prepare_demo_hotspot_ssid(uid: int, rt_check):
@@ -876,8 +931,8 @@ async def _revert_demo_runtime_state():
                     "tts_speed": getattr(transcriber_service, "tts_speed", 1.0),
                     "tts_auto_speed": getattr(transcriber_service, "tts_auto_speed", False),
                     "tts_auto_speed_max": getattr(transcriber_service, "tts_auto_speed_max", 1.40),
-                    "tts_ducking_level": getattr(transcriber_service, "tts_ducking_level", 0.80),
-                    "tts_pause_ducking_level": getattr(transcriber_service, "tts_pause_ducking_level", 1.0),
+                    "tts_ducking_level": round(max(0.0, min(0.25, float(getattr(transcriber_service, "tts_ducking_level", 0.03)))), 2),
+                    "tts_pause_ducking_level": round(max(0.0, min(0.25, float(getattr(transcriber_service, "tts_pause_ducking_level", 0.13)))), 2),
                     "tts_mute_others": getattr(transcriber_service, "tts_mute_others", True),
                     "tts_announce_callsign": getattr(transcriber_service, "tts_announce_callsign", False),
                     "tts_skip_short_callsign": getattr(transcriber_service, "tts_skip_short_callsign", True),
@@ -1057,8 +1112,8 @@ def _configure_transcriber_from_settings(user_app_settings: AppSettings):
         tts_speed=getattr(user_app_settings, "tts_speed", 1.0),
         tts_auto_speed=getattr(user_app_settings, "tts_auto_speed", False),
         tts_auto_speed_max=getattr(user_app_settings, "tts_auto_speed_max", 1.40),
-        tts_ducking_level=getattr(user_app_settings, "tts_ducking_level", 0.80),
-        tts_pause_ducking_level=getattr(user_app_settings, "tts_pause_ducking_level", 1.0),
+        tts_ducking_level=getattr(user_app_settings, "tts_ducking_level", 0.03),
+        tts_pause_ducking_level=getattr(user_app_settings, "tts_pause_ducking_level", 0.13),
         tts_mute_others=getattr(user_app_settings, "tts_mute_others", True),
         tts_announce_callsign=getattr(user_app_settings, "tts_announce_callsign", False),
         tts_skip_short_callsign=getattr(user_app_settings, "tts_skip_short_callsign", True),
@@ -1286,7 +1341,7 @@ async def auth_login(body: AuthLoginRequest, request: Request, response: Respons
         s_admin = hotspot_manager.user_settings.get(showcase_uid, hotspot_manager.settings)
         if len(demo_manager.get_active_sessions()) <= 1 and s_admin:
             _configure_transcriber_from_settings(s_admin)
-        admin_rts = [rt for rt in hotspot_manager.get_user_runtimes(showcase_uid).values() if not _is_asl_hotspot_obj(rt)]
+        admin_rts = [rt for rt in hotspot_manager.get_user_runtimes(showcase_uid).values() if not _is_demo_blocked_hotspot_obj(rt)]
         hs_collapsed_map = {}
         for idx_rt, rt in enumerate(admin_rts):
             hid = rt.config.id
@@ -2818,7 +2873,7 @@ async def list_hotspots(request: Request):
     is_demo_req = bool(user and user.get("is_demo"))
     rt_list = [
         rt for rt in rts.values()
-        if not (is_demo_req and _is_asl_hotspot_obj(rt))
+        if not (is_demo_req and _is_demo_blocked_hotspot_obj(rt))
     ]
     act_hid = getattr(user_sett, "active_hotspot_id", "default")
     if is_demo_req and rt_list and all(rt.config.id != act_hid for rt in rt_list):
@@ -2846,6 +2901,29 @@ async def list_hotspots(request: Request):
         ]
     }
 
+def _register_svx_server_from_cfg(cfg: Any) -> None:
+    try:
+        net_t = (getattr(cfg, "network_type", "") or "").strip().lower()
+        if net_t != "svx":
+            return
+        from dmr.svx_directory import svx_dir_mgr
+        svx_h = str(getattr(cfg, "svx_host", "") or getattr(cfg, "bm_master_host", "") or "").strip()
+        svx_p = int(getattr(cfg, "svx_port", 0) or getattr(cfg, "bm_master_port", 0) or 5300)
+        svx_n = str(getattr(cfg, "svx_server_name", "") or "").strip()
+        svx_u = str(getattr(cfg, "svx_status_url", "") or "").strip()
+        if svx_h:
+            entry = svx_dir_mgr.register_custom_server(host=svx_h, port=svx_p, name=svx_n, status_url=svx_u)
+            if entry:
+                cfg.svx_host = entry.get("host") or svx_h
+                cfg.bm_master_host = cfg.svx_host
+                cfg.svx_port = int(entry.get("port") or svx_p)
+                cfg.bm_master_port = cfg.svx_port
+                if not svx_n or svx_n.lower() == svx_h.lower():
+                    cfg.svx_server_name = entry.get("name") or svx_h
+    except Exception as e:
+        logger.warning(f"[SVX_DIR] Auto-register custom SVX server error: {e}")
+
+
 @app.post("/api/hotspots")
 async def create_hotspot(cfg: HotspotConfig, request: Request):
     user = _get_user_from_request(request)
@@ -2867,6 +2945,7 @@ async def create_hotspot(cfg: HotspotConfig, request: Request):
                     status_code=400,
                     detail=_tr("hotspots.ssid_in_use_suggest", fallback="SSID {ssid} is already in use for DMR ID {dmr_id} on this network. Choose another SSID (e.g. {next_ssid})", ssid=cfg.bm_ssid, dmr_id=cfg.dmr_id, next_ssid=cfg.bm_ssid + 1)
                 )
+    _register_svx_server_from_cfg(cfg)
     rt = hotspot_manager.create_hotspot(cfg, user_id=uid)
     await save_user_settings(uid, user_sett.model_dump())
     if uid == 1:
@@ -2924,6 +3003,7 @@ async def update_hotspot(hotspot_id: str, cfg: HotspotConfig, request: Request, 
                 status_code=400,
                 detail=_tr("hotspots.ssid_taken", fallback="SSID {ssid} is already taken by another hotspot with the same DMR ID on this network. Choose a free SSID", ssid=cfg.bm_ssid)
             )
+    _register_svx_server_from_cfg(cfg)
     rt = await hotspot_manager.update_hotspot(cfg, auto_connect=True if reconnect else None, user_id=uid)
     if not rt:
         raise HTTPException(status_code=404, detail=_tr("hotspots.not_found", fallback="Hotspot not found"))
@@ -3013,6 +3093,24 @@ async def toggle_hotspot_autoconnect(hotspot_id: str, body: HotspotAutoconnectUp
     if uid == 1:
         save_app_settings(user_sett)
     return {"status": "ok", "autoconnect": body.enabled}
+
+class HotspotShowServerLoadUpdate(BaseModel):
+    enabled: bool
+
+@app.post("/api/hotspots/{hotspot_id}/show-server-load")
+async def toggle_hotspot_show_server_load(hotspot_id: str, body: HotspotShowServerLoadUpdate, request: Request):
+    user = _get_user_from_request(request)
+    uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
+    if user:
+        await ensure_active_user(uid, user.get("login", ""))
+    success = await hotspot_manager.set_hotspot_show_server_load(hotspot_id, body.enabled, user_id=uid)
+    if not success:
+        raise HTTPException(status_code=404, detail=_tr("hotspots.not_found", fallback="Hotspot not found"))
+    user_sett = hotspot_manager.user_settings.get(uid, hotspot_manager.settings)
+    await save_user_settings(uid, user_sett.model_dump())
+    if uid == 1:
+        save_app_settings(user_sett)
+    return {"status": "ok", "show_server_load_indicator": body.enabled}
 
 @app.delete("/api/hotspots/{hotspot_id}")
 async def delete_hotspot(hotspot_id: str, request: Request):
@@ -3918,8 +4016,8 @@ async def get_transcriber_settings(request: Request):
             "tts_speed": getattr(live_ts, "tts_speed", None) or getattr(s, "tts_speed", 1.0),
             "tts_auto_speed": getattr(live_ts, "tts_auto_speed", getattr(s, "tts_auto_speed", False)),
             "tts_auto_speed_max": getattr(live_ts, "tts_auto_speed_max", getattr(s, "tts_auto_speed_max", 1.40)),
-            "tts_ducking_level": getattr(live_ts, "tts_ducking_level", getattr(s, "tts_ducking_level", 0.80)),
-            "tts_pause_ducking_level": getattr(live_ts, "tts_pause_ducking_level", getattr(s, "tts_pause_ducking_level", 1.0)),
+            "tts_ducking_level": round(max(0.0, min(0.25, float(getattr(live_ts, "tts_ducking_level", getattr(s, "tts_ducking_level", 0.03))))), 2),
+            "tts_pause_ducking_level": round(max(0.0, min(0.25, float(getattr(live_ts, "tts_pause_ducking_level", getattr(s, "tts_pause_ducking_level", 0.13))))), 2),
             "tts_mute_others": getattr(live_ts, "tts_mute_others", getattr(s, "tts_mute_others", True)),
             "tts_announce_callsign": getattr(live_ts, "tts_announce_callsign", getattr(s, "tts_announce_callsign", False)),
             "tts_skip_short_callsign": getattr(live_ts, "tts_skip_short_callsign", getattr(s, "tts_skip_short_callsign", True)),
@@ -3954,9 +4052,11 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
         if update.tts_auto_speed_max is not None:
             transcriber_service.tts_auto_speed_max = max(1.10, min(1.75, float(update.tts_auto_speed_max)))
         if update.tts_ducking_level is not None:
-            transcriber_service.tts_ducking_level = float(update.tts_ducking_level)
+            _dl = float(update.tts_ducking_level)
+            transcriber_service.tts_ducking_level = round(max(0.0, min(0.25, (_dl / 100.0) if _dl > 1.0 else _dl)), 2)
         if update.tts_pause_ducking_level is not None:
-            transcriber_service.tts_pause_ducking_level = float(update.tts_pause_ducking_level)
+            _pdl = float(update.tts_pause_ducking_level)
+            transcriber_service.tts_pause_ducking_level = round(max(0.0, min(0.25, (_pdl / 100.0) if _pdl > 1.0 else _pdl)), 2)
         if update.tts_mute_others is not None:
             transcriber_service.tts_mute_others = bool(update.tts_mute_others)
         if update.tts_announce_callsign is not None:
@@ -4009,8 +4109,8 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
             "tts_speed": getattr(transcriber_service, "tts_speed", 1.0),
             "tts_auto_speed": getattr(transcriber_service, "tts_auto_speed", False),
             "tts_auto_speed_max": getattr(transcriber_service, "tts_auto_speed_max", 1.40),
-            "tts_ducking_level": getattr(transcriber_service, "tts_ducking_level", 0.80),
-            "tts_pause_ducking_level": getattr(transcriber_service, "tts_pause_ducking_level", 1.0),
+            "tts_ducking_level": round(max(0.0, min(0.25, float(getattr(transcriber_service, "tts_ducking_level", 0.03)))), 2),
+            "tts_pause_ducking_level": round(max(0.0, min(0.25, float(getattr(transcriber_service, "tts_pause_ducking_level", 0.13)))), 2),
             "tts_mute_others": getattr(transcriber_service, "tts_mute_others", True),
             "tts_announce_callsign": getattr(transcriber_service, "tts_announce_callsign", False),
             "tts_skip_short_callsign": getattr(transcriber_service, "tts_skip_short_callsign", True),
@@ -4049,8 +4149,8 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
                 "tts_speed": getattr(transcriber_service, "tts_speed", 1.0),
                 "tts_auto_speed": getattr(transcriber_service, "tts_auto_speed", False),
                 "tts_auto_speed_max": getattr(transcriber_service, "tts_auto_speed_max", 1.40),
-                "tts_ducking_level": getattr(transcriber_service, "tts_ducking_level", 0.80),
-                "tts_pause_ducking_level": getattr(transcriber_service, "tts_pause_ducking_level", 1.0),
+                "tts_ducking_level": round(max(0.0, min(0.25, float(getattr(transcriber_service, "tts_ducking_level", 0.03)))), 2),
+                "tts_pause_ducking_level": round(max(0.0, min(0.25, float(getattr(transcriber_service, "tts_pause_ducking_level", 0.13)))), 2),
                 "tts_mute_others": getattr(transcriber_service, "tts_mute_others", True),
                 "tts_announce_callsign": getattr(transcriber_service, "tts_announce_callsign", False),
                 "tts_skip_short_callsign": getattr(transcriber_service, "tts_skip_short_callsign", True),
@@ -4203,12 +4303,18 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
         if clamped_auto_max != getattr(s, "tts_auto_speed_max", 1.40):
             s.tts_auto_speed_max = clamped_auto_max
             changed = True
-    if update.tts_ducking_level is not None and update.tts_ducking_level != getattr(s, "tts_ducking_level", 0.80):
-        s.tts_ducking_level = update.tts_ducking_level
-        changed = True
-    if update.tts_pause_ducking_level is not None and update.tts_pause_ducking_level != getattr(s, "tts_pause_ducking_level", 1.0):
-        s.tts_pause_ducking_level = update.tts_pause_ducking_level
-        changed = True
+    if update.tts_ducking_level is not None:
+        _raw_d = float(update.tts_ducking_level)
+        clamped_duck = round(max(0.0, min(0.25, (_raw_d / 100.0) if _raw_d > 1.0 else _raw_d)), 2)
+        if clamped_duck != getattr(s, "tts_ducking_level", 0.03):
+            s.tts_ducking_level = clamped_duck
+            changed = True
+    if update.tts_pause_ducking_level is not None:
+        _raw_pd = float(update.tts_pause_ducking_level)
+        clamped_pause_duck = round(max(0.0, min(0.25, (_raw_pd / 100.0) if _raw_pd > 1.0 else _raw_pd)), 2)
+        if clamped_pause_duck != getattr(s, "tts_pause_ducking_level", 0.13):
+            s.tts_pause_ducking_level = clamped_pause_duck
+            changed = True
     if update.tts_mute_others is not None and update.tts_mute_others != getattr(s, "tts_mute_others", True):
         s.tts_mute_others = update.tts_mute_others
         changed = True
@@ -4261,8 +4367,8 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
             "tts_speed": getattr(s, "tts_speed", 1.0),
             "tts_auto_speed": getattr(s, "tts_auto_speed", False),
             "tts_auto_speed_max": getattr(s, "tts_auto_speed_max", 1.40),
-            "tts_ducking_level": getattr(s, "tts_ducking_level", 0.80),
-            "tts_pause_ducking_level": getattr(s, "tts_pause_ducking_level", 1.0),
+            "tts_ducking_level": round(max(0.0, min(0.25, float(getattr(s, "tts_ducking_level", 0.03)))), 2),
+            "tts_pause_ducking_level": round(max(0.0, min(0.25, float(getattr(s, "tts_pause_ducking_level", 0.13)))), 2),
             "tts_mute_others": getattr(s, "tts_mute_others", True),
             "tts_announce_callsign": getattr(s, "tts_announce_callsign", False),
             "tts_skip_short_callsign": getattr(s, "tts_skip_short_callsign", True),
@@ -4306,8 +4412,8 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
             "tts_speed": getattr(s, "tts_speed", 1.0),
             "tts_auto_speed": getattr(s, "tts_auto_speed", False),
             "tts_auto_speed_max": getattr(s, "tts_auto_speed_max", 1.40),
-            "tts_ducking_level": getattr(s, "tts_ducking_level", 0.80),
-            "tts_pause_ducking_level": getattr(s, "tts_pause_ducking_level", 1.0),
+            "tts_ducking_level": round(max(0.0, min(0.25, float(getattr(s, "tts_ducking_level", 0.03)))), 2),
+            "tts_pause_ducking_level": round(max(0.0, min(0.25, float(getattr(s, "tts_pause_ducking_level", 0.13)))), 2),
             "tts_mute_others": getattr(s, "tts_mute_others", True),
             "tts_announce_callsign": getattr(s, "tts_announce_callsign", False),
             "tts_skip_short_callsign": getattr(s, "tts_skip_short_callsign", True),
@@ -5359,8 +5465,8 @@ async def connect_hotspot(hotspot_id: str, request: Request):
     if rt_check and getattr(rt_check.config, "hidden", False):
         return {"status": "error", "message": _tr("hotspots.cannot_connect_hidden", fallback="Cannot connect a hidden hotspot. Return it to the live list first")}
     if is_demo and rt_check:
-        if _is_asl_hotspot_obj(rt_check):
-            return JSONResponse({"status": "error", "code": "DEMO_ASL_DISABLED", "detail": _tr("demo.asl_disabled", fallback="ASL is disabled in demo mode")}, status_code=403)
+        if _is_demo_blocked_hotspot_obj(rt_check):
+            return JSONResponse({"status": "error", "code": "DEMO_NETWORK_DISABLED", "detail": _tr("demo.network_disabled", fallback="This network type is disabled in demo mode")}, status_code=403)
         await _prepare_demo_hotspot_ssid(uid, rt_check)
     is_auto = str(request.query_params.get("auto", "")).strip().lower() in ("1", "true", "yes")
     success = await hotspot_manager.connect_hotspot(target_id, user_id=uid, persist=not is_demo, force=not is_auto)
@@ -5379,6 +5485,8 @@ async def disconnect_hotspot(hotspot_id: str, request: Request):
     rt_check = hotspot_manager.get_runtime(uid, target_id)
     real_hid = rt_check.config.id if rt_check else target_id
     if is_demo:
+        if rt_check and _is_demo_blocked_hotspot_obj(rt_check):
+            return JSONResponse({"status": "error", "code": "DEMO_NETWORK_DISABLED", "detail": _tr("demo.network_disabled", fallback="This network type is disabled in demo mode")}, status_code=403)
         if rt_check:
             demo_manager.record_admin_collapsed_state(real_hid, bool(getattr(rt_check.config, "collapsed", False)))
         if _is_hotspot_open_on_any_client(uid, real_hid):
@@ -5398,8 +5506,8 @@ async def reconnect_hotspot_api(hotspot_id: str, request: Request):
     target_id = settings.active_hotspot_id if hotspot_id == "active" else hotspot_id
     rt_check = hotspot_manager.get_runtime(uid, target_id)
     if is_demo and rt_check:
-        if _is_asl_hotspot_obj(rt_check):
-            return JSONResponse({"status": "error", "code": "DEMO_ASL_DISABLED", "detail": _tr("demo.asl_disabled", fallback="ASL is disabled in demo mode")}, status_code=403)
+        if _is_demo_blocked_hotspot_obj(rt_check):
+            return JSONResponse({"status": "error", "code": "DEMO_NETWORK_DISABLED", "detail": _tr("demo.network_disabled", fallback="This network type is disabled in demo mode")}, status_code=403)
         await _prepare_demo_hotspot_ssid(uid, rt_check)
     success = await hotspot_manager.reconnect_hotspot(target_id, user_id=uid, persist=not is_demo)
     rt = hotspot_manager.get_runtime(uid, target_id)
@@ -5417,6 +5525,8 @@ async def collapse_hotspot_api(hotspot_id: str, request: Request):
     rt_check = hotspot_manager.get_runtime(uid, target_id)
     real_hid = rt_check.config.id if rt_check else target_id
     if is_demo and rt_check:
+        if _is_demo_blocked_hotspot_obj(rt_check):
+            return JSONResponse({"status": "error", "code": "DEMO_NETWORK_DISABLED", "detail": _tr("demo.network_disabled", fallback="This network type is disabled in demo mode")}, status_code=403)
         s_admin = hotspot_manager.user_settings.get(uid, hotspot_manager.settings)
         admin_hs_cfg = next((h for h in getattr(s_admin, "hotspots", []) if h.id == real_hid), rt_check.config)
         demo_manager.record_admin_collapsed_state(real_hid, bool(getattr(admin_hs_cfg, "collapsed", False)))
@@ -5441,8 +5551,8 @@ async def expand_hotspot_api(hotspot_id: str, request: Request):
     target_id = settings.active_hotspot_id if hotspot_id == "active" else hotspot_id
     rt_check = hotspot_manager.get_runtime(uid, target_id)
     if is_demo and rt_check:
-        if _is_asl_hotspot_obj(rt_check):
-            return JSONResponse({"status": "error", "code": "DEMO_ASL_DISABLED", "detail": _tr("demo.asl_disabled", fallback="ASL is disabled in demo mode")}, status_code=403)
+        if _is_demo_blocked_hotspot_obj(rt_check):
+            return JSONResponse({"status": "error", "code": "DEMO_NETWORK_DISABLED", "detail": _tr("demo.network_disabled", fallback="This network type is disabled in demo mode")}, status_code=403)
         await _prepare_demo_hotspot_ssid(uid, rt_check)
     success = await hotspot_manager.set_hotspot_collapsed(target_id, False, user_id=uid, persist=not is_demo)
     if success:
@@ -5460,6 +5570,10 @@ async def set_active_hotspot(payload: dict, request: Request):
         await ensure_active_user(uid, user.get("login", ""))
     hid = payload.get("id")
     if user and user.get("is_demo"):
+        if hid:
+            rt_check = hotspot_manager.get_runtime(uid, str(hid))
+            if rt_check and _is_demo_blocked_hotspot_obj(rt_check):
+                return JSONResponse({"status": "error", "code": "DEMO_NETWORK_DISABLED", "detail": _tr("demo.network_disabled", fallback="This network type is disabled in demo mode")}, status_code=403)
         return {"status": "ok", "active_hotspot_id": hid or "default"}
     if not hid or not hotspot_manager.set_active_hotspot(hid, user_id=uid):
         raise HTTPException(status_code=404, detail=_tr("hotspots.not_found", fallback="Hotspot not found"))
@@ -5470,6 +5584,8 @@ async def set_active_hotspot(payload: dict, request: Request):
 @app.post("/api/radio/tg")
 async def set_radio_tg(payload: dict, request: Request = None):
     user = _get_user_from_request(request) if request else None
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
@@ -6476,6 +6592,8 @@ async def api_refresh_m17_hosts():
 async def api_m17_connect(payload: dict, request: Request):
     from dmr.m17_directory import m17_dir_mgr
     user = _get_user_from_request(request)
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
@@ -6575,6 +6693,8 @@ async def api_m17_connect(payload: dict, request: Request):
 @app.post("/api/m17/disconnect")
 async def api_m17_disconnect(payload: dict, request: Request):
     user = _get_user_from_request(request)
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     hid = str(payload.get("hotspot_id") or "").strip()
     if not hid:
@@ -6594,6 +6714,8 @@ async def api_m17_disconnect(payload: dict, request: Request):
 @app.post("/api/m17/module")
 async def api_m17_switch_module(payload: dict, request: Request):
     user = _get_user_from_request(request)
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     is_swl = bool(user and str(user.get("role") or "").lower() == "swl")
     hid = str(payload.get("hotspot_id") or "").strip()
@@ -6986,6 +7108,10 @@ async def api_dstar_connected(hotspot_id: str = "default", force: int = 0, reque
     dash_data = {"links": 0, "modules": {}, "last_heard": []}
     if host_info and host_info.get("url"):
         dash_data = await dstar_dir_mgr.fetch_reflector_dashboard_live(host_info["url"], force=bool(force))
+    live_snap = c_inner.get_live_snapshot() if (c_inner and hasattr(c_inner, "get_live_snapshot")) else {}
+    dash_mods = dash_data.get("modules") if isinstance(dash_data.get("modules"), dict) else {}
+    clients_total = sum(len(v) for v in dash_mods.values() if isinstance(v, list))
+    merged_lh = list(live_snap.get("last_heard") or []) + list(dash_data.get("last_heard") or [])
     return {
         "status": "ok",
         "connected": bool(rt.client and rt.client.is_connected),
@@ -6995,6 +7121,9 @@ async def api_dstar_connected(hotspot_id: str = "default", force: int = 0, reque
         "dashboard_url": (host_info or {}).get("url", ""),
         "modules": (host_info or {}).get("modules", ["A", "B", "C", "D", "E"]),
         "server_ro": getattr(c_inner, "server_ro", False),
+        "links_count": int(dash_data.get("links") or dash_data.get("links_count") or 0),
+        "clients_count": int(dash_data.get("clients_count") or clients_total),
+        "last_heard": merged_lh[:15],
         "dashboard": dash_data,
     }
 
@@ -7047,6 +7176,14 @@ def _get_svx_connect_lock(uid: int, hid: str) -> asyncio.Lock:
 @app.get("/api/svx/hosts")
 async def api_get_svx_hosts():
     from dmr.svx_directory import svx_dir_mgr
+    try:
+        all_settings = [hotspot_manager.settings] + list(hotspot_manager.user_settings.values())
+        for us in all_settings:
+            for h_cfg in getattr(us, "hotspots", []) or []:
+                if (getattr(h_cfg, "network_type", "") or "").strip().lower() == "svx":
+                    _register_svx_server_from_cfg(h_cfg)
+    except Exception:
+        pass
     servers = server_probe_service.enrich_servers_with_cache("svx", svx_dir_mgr.get_servers())
     default_tgs = svx_dir_mgr.get_default_tgs()
     return {"status": "ok", "count": len(servers), "servers": servers, "default_tgs": default_tgs}
@@ -7096,6 +7233,7 @@ async def api_svx_connect(payload: dict, request: Request):
         rt.config.svx_auth_key = req_auth_key
         rt.config.svx_status_url = req_status_url
         rt.config.svx_tg = req_tg
+        _register_svx_server_from_cfg(rt.config)
         if req_host:
             rt.config.bm_master_host = req_host
         rt.config.bm_master_port = req_port
@@ -7228,14 +7366,31 @@ async def api_svx_connected(hotspot_id: str = "default", force: int = 0, request
     if status_url:
         status_data = await svx_dir_mgr.fetch_server_status_json(status_url, force=bool(force))
 
+    sel_tg = int(live_snapshot.get("selected_tg", getattr(rt.config, "svx_tg", 1)) or 0)
+    mon_tgs = live_snapshot.get("monitor_tgs", getattr(rt.config, "svx_monitor_tgs", [1, 250]))
+    live_nodes = list(live_snapshot.get("nodes") or [])
+    portal_nodes_dict = status_data.get("nodes") if isinstance(status_data, dict) and isinstance(status_data.get("nodes"), dict) else {}
+    if not live_nodes and portal_nodes_dict:
+        live_nodes = sorted([k for k in portal_nodes_dict.keys() if k])
+    active_talkers = live_snapshot.get("active_talkers") if isinstance(live_snapshot.get("active_talkers"), dict) else {}
+    cur_talker = str(getattr(c_inner, "current_rx_talker", "") or "").strip()
+    if not cur_talker and active_talkers:
+        cur_talker = str(next(iter(active_talkers.values())) or "").strip()
+    raw_proto = str(live_snapshot.get("proto_ver") or f"{getattr(rt.config, 'svx_proto_ver', 2)}.0").lstrip("vV")
+
     return {
         "status": "ok",
         "connected": bool(rt.client and rt.client.is_connected),
         "server_name": getattr(rt.config, "svx_server_name", ""),
         "host": getattr(rt.config, "svx_host", ""),
         "port": getattr(rt.config, "svx_port", 5300),
-        "selected_tg": live_snapshot.get("selected_tg", getattr(rt.config, "svx_tg", 1)),
-        "monitor_tgs": live_snapshot.get("monitor_tgs", getattr(rt.config, "svx_monitor_tgs", [1, 250])),
+        "selected_tg": sel_tg,
+        "active_tg": sel_tg,
+        "current_talker": cur_talker,
+        "monitor_tgs": mon_tgs,
+        "connected_nodes": live_nodes,
+        "last_heard": list(live_snapshot.get("last_heard") or []),
+        "proto_version": raw_proto,
         "live": live_snapshot,
         "portal_status": status_data,
     }
@@ -10112,10 +10267,14 @@ async def get_status(request: Request = None):
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
+    is_demo_req = bool(user and user.get("is_demo"))
     active_hs = hotspot_manager.get_active_runtime(uid)
+    if is_demo_req and active_hs and _is_demo_blocked_hotspot_obj(active_hs):
+        allowed_rts = [rt for rt in hotspot_manager.get_user_runtimes(uid).values() if not _is_demo_blocked_hotspot_obj(rt)]
+        active_hs = allowed_rts[0] if allowed_rts else None
     user_sett = hotspot_manager.user_settings.get(uid, hotspot_manager.settings) if uid else hotspot_manager.settings
     u_radio_state = get_user_radio_state(uid)
-    cfg = active_hs.config if active_hs else (user_sett.get_active_hotspot() if hasattr(user_sett, "get_active_hotspot") else HotspotConfig())
+    cfg = active_hs.config if active_hs else (user_sett.get_active_hotspot() if (not is_demo_req and hasattr(user_sett, "get_active_hotspot")) else HotspotConfig())
     apk_meta = get_current_apk_metadata()
     return {
         "status": "online",
@@ -10132,7 +10291,7 @@ async def get_status(request: Request = None):
         "tx_slot": u_radio_state.tx_slot,
         "active_tg": u_radio_state.active_tg,
         "loopback_mode": getattr(user_sett, "loopback_mode", app_settings.loopback_mode),
-        "active_hotspot": (mask_hotspot_dict_for_demo(active_hs.to_dict()) if (user and user.get("is_demo") and active_hs) else (active_hs.to_dict() if active_hs else None)),
+        "active_hotspot": (mask_hotspot_dict_for_demo(active_hs.to_dict()) if (is_demo_req and active_hs) else (active_hs.to_dict() if active_hs else None)),
         "bm_status": active_hs.status.value if active_hs else "OFFLINE",
         "bm_detail": active_hs.detail if active_hs else _tr("common.disconnected", fallback="Disconnected"),
         "bm_master": f"{cfg.bm_master_host}:{cfg.bm_master_port}" if cfg else "---",
@@ -10336,20 +10495,30 @@ async def lookup_callsign_hamqth(query: str, request: Request):
 @app.get("/api/config")
 async def get_config(request: Request = None):
     user = _get_user_from_request(request) if request else None
+    is_demo_req = bool(user and user.get("is_demo"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
     active_hs = hotspot_manager.get_active_runtime(uid)
+    if is_demo_req and active_hs and _is_demo_blocked_hotspot_obj(active_hs):
+        allowed_rts = [rt for rt in hotspot_manager.get_user_runtimes(uid).values() if not _is_demo_blocked_hotspot_obj(rt)]
+        active_hs = allowed_rts[0] if allowed_rts else None
     if active_hs:
         res = active_hs.config.model_dump()
-        return mask_hotspot_dict_for_demo(res) if (user and user.get("is_demo")) else res
+        return mask_hotspot_dict_for_demo(res) if is_demo_req else res
     user_sett = hotspot_manager.user_settings.get(uid, hotspot_manager.settings) if uid else hotspot_manager.settings
+    if is_demo_req:
+        allowed_cfgs = [h for h in getattr(user_sett, "hotspots", []) if not _is_demo_blocked_hotspot_obj(h)]
+        res = allowed_cfgs[0].model_dump() if allowed_cfgs else HotspotConfig().model_dump()
+        return mask_hotspot_dict_for_demo(res)
     res = user_sett.hotspots[0].model_dump() if user_sett.hotspots else HotspotConfig().model_dump()
-    return mask_hotspot_dict_for_demo(res) if (user and user.get("is_demo")) else res
+    return res
 
 @app.post("/api/config")
 async def update_config(payload: dict, request: Request = None):
     user = _get_user_from_request(request) if request else None
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
@@ -10365,6 +10534,8 @@ async def update_config(payload: dict, request: Request = None):
 @app.post("/api/bm/connect")
 async def bm_connect_legacy(request: Request = None):
     user = _get_user_from_request(request) if request else None
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
@@ -10377,6 +10548,8 @@ async def bm_connect_legacy(request: Request = None):
 @app.post("/api/bm/disconnect")
 async def bm_disconnect_legacy(request: Request = None):
     user = _get_user_from_request(request) if request else None
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
@@ -10388,6 +10561,8 @@ async def bm_disconnect_legacy(request: Request = None):
 @app.post("/api/bm/reconnect")
 async def bm_reconnect_legacy(request: Request = None):
     user = _get_user_from_request(request) if request else None
+    if user and user.get("is_demo"):
+        raise HTTPException(status_code=403, detail=_tr("auth.demo_read_only", fallback="🔒 Demo mode: changing settings is disabled"))
     uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
     if user:
         await ensure_active_user(uid, user.get("login", ""))
@@ -10410,7 +10585,7 @@ async def get_recent_calls(request: Request):
         await ensure_active_user(uid, user.get("login", ""))
     raw_calls = [e.to_dict() for e in hotspot_manager.get_calls_history(user_id=uid)]
     if user and user.get("is_demo"):
-        raw_calls = [mask_call_entry_for_demo(c) for c in raw_calls]
+        raw_calls = [mask_call_entry_for_demo(c) for c in raw_calls if not _is_demo_blocked_call_entry(uid, c)]
     return {
         "calls": raw_calls
     }
@@ -12077,8 +12252,8 @@ async def websocket_radio_endpoint(websocket: WebSocket):
     custom_wp_light = f"/static/img/wallpapers/bg-custom-u{ws_user_id}-light.jpg?v={int((wp_dir / f'bg-custom-u{ws_user_id}-light.jpg').stat().st_mtime)}" if (wp_dir / f"bg-custom-u{ws_user_id}-light.jpg").exists() else (f"/static/img/bg-custom-light.jpg?v={int((STATIC_DIR / 'img' / 'bg-custom-light.jpg').stat().st_mtime)}" if ws_user_id == 1 and (STATIC_DIR / "img" / "bg-custom-light.jpg").exists() else None)
 
     all_user_rts = list(hotspot_manager.get_user_runtimes(ws_user_id).values())
-    visible_rts = [rt for rt in all_user_rts if not (ws_is_demo and _is_asl_hotspot_obj(rt))]
-    if ws_is_demo and _is_asl_hotspot_obj(active_hs):
+    visible_rts = [rt for rt in all_user_rts if not (ws_is_demo and _is_demo_blocked_hotspot_obj(rt))]
+    if ws_is_demo and _is_demo_blocked_hotspot_obj(active_hs):
         active_hs = visible_rts[0] if visible_rts else None
     init_active_hid = (active_hs.config.id if active_hs else "default") if ws_is_demo else user_settings.active_hotspot_id
     ws_role = ws_role_pre if 'ws_role_pre' in locals() else ("demo" if ws_is_demo else await get_user_role(ws_user_id))
@@ -12125,7 +12300,11 @@ async def websocket_radio_endpoint(websocket: WebSocket):
             "client_packet_loss": client_ping_service.get_packet_loss(),
             "system_metrics": _get_server_cpu_metrics(),
             "system_metrics_history": _get_server_cpu_history(),
-            "calls": [mask_call_entry_for_demo(e.to_dict()) if ws_is_demo else e.to_dict() for e in hotspot_manager.get_calls_history(user_id=ws_user_id)],
+            "calls": [
+                mask_call_entry_for_demo(d) if ws_is_demo else d
+                for d in (e.to_dict() for e in hotspot_manager.get_calls_history(user_id=ws_user_id))
+                if not (ws_is_demo and _is_demo_blocked_call_entry(ws_user_id, d))
+            ],
             "active_call_ids": [
                 str(c.id)
                 for c in hotspot_manager._get_user_active_calls(ws_user_id).values()
@@ -12280,14 +12459,18 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                 if m_type in ("ping", "client_ping"):
                     pass  # let handle below
                 elif m_type in ("set_transcribe_slot", "set_tts_slot"):
-                    pass  # allow demo client to turn ON slot transcription and TTS speech synthesis
-                elif m_type in ("hotspot_collapse", "bm_connect", "bm_disconnect", "bm_reconnect", "set_active_hotspot"):
                     hs_id_req = d_check.get("hotspot_id") or d_check.get("id")
                     if hs_id_req:
-                        rt_target = hotspot_manager.get_runtime(ws_user_id, hs_id_req)
-                        if _is_asl_hotspot_obj(rt_target):
+                        rt_target = hotspot_manager.get_runtime(ws_user_id, str(hs_id_req))
+                        if rt_target and _is_demo_blocked_hotspot_obj(rt_target):
                             continue
-                    pass  # allow demo client to expand/collapse/connect hotspots in-memory
+                    pass  # allow demo client to turn ON slot transcription and TTS speech synthesis on allowed networks
+                elif m_type in ("hotspot_collapse", "bm_connect", "bm_disconnect", "bm_reconnect", "set_active_hotspot"):
+                    hs_id_req = d_check.get("hotspot_id") or d_check.get("id")
+                    rt_target = hotspot_manager.get_runtime(ws_user_id, str(hs_id_req)) if (hs_id_req and str(hs_id_req) != "active") else hotspot_manager.get_active_runtime(ws_user_id)
+                    if rt_target and _is_demo_blocked_hotspot_obj(rt_target):
+                        continue
+                    pass  # allow demo client to expand/collapse/connect allowed hotspots in-memory
                 else:
                     if m_type == "ptt_press":
                         try:
@@ -12308,6 +12491,8 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                 msg_type = data.get("type")
 
                 if msg_type == "parrot_test_start":
+                    if ws_is_demo:
+                        continue
                     active_parrot_sessions[client_id] = {
                         "recording": True,
                         "buffer": bytearray(),
@@ -12338,6 +12523,14 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                     continue
 
                 if msg_type == "ptt_press":
+                    if ws_is_demo:
+                        logger.warning(f"[PTT] Denied for Demo user {ws_login} (id={ws_user_id})")
+                        await websocket.send_text(json.dumps({
+                            "type": "error",
+                            "message": _tr("ptt.demo_rx_only", user_id=ws_user_id, fallback="🎧 Demo mode: transmit disabled (receive only)"),
+                            "code": "DEMO_DENIED"
+                        }))
+                        continue
                     if await is_user_swl(ws_user_id):
                         logger.warning(f"[PTT] Denied for SWL user {ws_login} (id={ws_user_id})")
                         await websocket.send_text(json.dumps({

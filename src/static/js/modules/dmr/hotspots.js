@@ -7,7 +7,7 @@
 import { safeEscapeHtml, escapeHtml, isoToEmoji, getLocalizedCountryName, getCountryInfo, getFlagBadgeHtml, getCleanTgDesc, getHotspotNetworkType } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
 import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.614';
-import { openBmBenchmarkModal } from './bm-benchmark.js?v=2.9.826';
+import { openBmBenchmarkModal } from './bm-benchmark.js?v=2.9.842';
 import { openBmTgStaticModal, dropDynamicTGs } from './bm-static-manager.js?v=2.9.798';
 import {
   cycleHotspotPan,
@@ -20,7 +20,7 @@ import {
   updateCardTsAudioModeUI,
   updateCardRecUI,
   updateAllHotspotRecUI
-} from '../audio/routing.js?v=2.9.792';
+} from '../audio/routing.js?v=2.9.841';
 import {
   setupSlotLongPress,
   setupSlotTranscribeClick,
@@ -35,7 +35,7 @@ import {
   setupCaptionBoxLongPress,
   ensureCaptionFontControls,
   setupCaptionBoxPinchZoom
-} from './transcriber.js?v=2.9.821';
+} from './transcriber.js?v=2.9.841';
 import {
   startTransmission,
   stopTransmission,
@@ -47,15 +47,15 @@ import {
   getHotspotPttMode,
   checkPttConnectionStatus,
   notifyPttConnectionBlocked
-} from '../ptt/engine.js?v=2.9.792';
+} from '../ptt/engine.js?v=2.9.842';
 import { wireCardStatusInteractions, renderHotspotAuxStatusBadge, checkBmApiStatus, updateHotspotGwStatus, triggerHotspotGwAction, isHotspotGwDisconnected } from '../network/watchdog.js?v=2.9.765';
 
 const isYsfOnlineStatus = (status) => {
   const u = String(status || "").trim().toUpperCase();
   return Boolean(u && u !== "STANDBY" && u !== "DISCONNECTED" && u !== "OFFLINE" && u !== "ERROR" && u !== "AUTH_FAILED");
 };
-import { getDmrNetworkProfile, getNetworkServersList, renderNetworkBadgeElement, updateCardNetworkBadge, refreshFreeDmrServers, refreshAdnServers, refreshDmrPlusServers, refreshYsfServers, refreshM17Servers, refreshDstarServers, refreshSvxServers, sortServersForDropdown, getBmServerInfo, resolveCardMasterInfo } from './bm-banner.js?v=2.9.826';
-import { getServerCollectionValue, hasServerCollectionKey, setServerCollectionKey, deleteServerCollectionKey } from '../settings/sync.js?v=2.9.826';
+import { getDmrNetworkProfile, getNetworkServersList, renderNetworkBadgeElement, updateCardNetworkBadge, refreshFreeDmrServers, refreshAdnServers, refreshDmrPlusServers, refreshYsfServers, refreshM17Servers, refreshDstarServers, refreshSvxServers, sortServersForDropdown, getBmServerInfo, resolveCardMasterInfo, inferCountryFromDomain } from './bm-banner.js?v=2.9.842';
+import { getServerCollectionValue, hasServerCollectionKey, setServerCollectionKey, deleteServerCollectionKey } from '../settings/sync.js?v=2.9.841';
 import { checkServerApkUpdate, updateApkUpdateUI } from '../core/updater.js?v=2.9.711';
 import { showLongPressEffect } from '../ui/long-press.js?v=2.9.711';
 
@@ -1280,6 +1280,12 @@ export function syncCollapsedHotspotStacks() {
 }
 
 export async function linkHotspotXlxModule(cid, moduleLetter) {
+  if (window.isDemoMode) {
+    if (typeof showToast === "function") {
+      showToast(window.t ? window.t("demo.readonly_toast", {}, "Недоступно в ознакомительном демо-режиме") : "Недоступно в ознакомительном демо-режиме", 2500);
+    }
+    return;
+  }
   const allHs = (window.currentHotspots || []);
   const hs = allHs.find(h => h.id === cid) || allHs[0];
   const hsName = hs ? hs.name : cid;
@@ -1512,6 +1518,12 @@ export function updateCardXlxPanel(card, hs) {
 }
 
 export async function linkHotspotDmrPlusReflector(cid, reflectorNum) {
+  if (window.isDemoMode) {
+    if (typeof showToast === "function") {
+      showToast(window.t ? window.t("demo.readonly_toast", {}, "Недоступно в ознакомительном демо-режиме") : "Недоступно в ознакомительном демо-режиме", 2500);
+    }
+    return;
+  }
   const allHs = (window.currentHotspots || []);
   const hs = allHs.find(h => h.id === cid) || allHs[0];
   const hsName = hs ? hs.name : cid;
@@ -8991,6 +9003,12 @@ export function updateCardYsfPanel(card, hs) {
 }
 
 export async function startAdnDiceSearch(cid, card, targetHs, btnDice) {
+  if (window.isDemoMode) {
+    if (typeof showToast === "function") {
+      showToast(window.t ? window.t("demo.readonly_toast", {}, "Недоступно в ознакомительном демо-режиме") : "Недоступно в ознакомительном демо-режиме", 2500);
+    }
+    return;
+  }
   if (!card || !targetHs) return;
 
   const isSimplex = (targetHs.duplex === false || (targetHs.config && targetHs.config.duplex === false));
@@ -11275,6 +11293,9 @@ export function renderRadiosGrid() {
           nameBadge.classList.toggle("is-online", (!isCollapsed || isLive) && isHotspotFullyOnline(hs));
         }
       }
+
+      // Per-hotspot server load indicator visibility
+      card.classList.toggle("hide-hs-server-load", Boolean(hs && hs.show_server_load_indicator === false));
 
       const duplexBadge = card.querySelector(".duplex-badge");
       if (duplexBadge) duplexBadge.textContent = "DUPLEX";
@@ -13604,6 +13625,10 @@ export function renderBmMastersDropdown(currentHost, networkTypeOverride = null)
         if (m.protocol) opt.dataset.protocol = String(m.protocol);
 
         let cCode = (m.country_code || m.country || "").toUpperCase();
+        if ((!cCode || cCode === "GLOBAL" || cCode === "XX") && netType === "svx" && m.host) {
+          const inf = inferCountryFromDomain(m.host);
+          if (inf && inf.countryCode) cCode = inf.countryCode;
+        }
         let refName = (m.reflector_name || "").trim();
         const rawName = (m.name || "").trim();
 
@@ -14367,9 +14392,13 @@ export function populateEditHotspotFormFields(hs) {
     const netType = (hs && hs.network_type ? hs.network_type : "bm").toLowerCase();
     const netProfile = getDmrNetworkProfile(netType);
 
-    resetTestCredentialBtn(document.getElementById("btnTestHsPassword"), "hs_edit.btn_test_pwd_title", "Test server connection with password");
+    resetTestCredentialBtn(document.getElementById("btnTestHsPassword"), "hs_edit.btn_test_pwd_title", "Test server connection");
     resetTestCredentialBtn(document.getElementById("btnTestHsApiKey"), "hs_edit.btn_test_api_title", "Validate API key on server");
 
+    const hsFormEl = document.getElementById("hotspotEditForm");
+    if (hsFormEl) {
+      hsFormEl.dataset.networkType = netType;
+    }
     if (editHsNetworkType) {
       editHsNetworkType.value = netType;
     }
@@ -14511,6 +14540,19 @@ export function populateEditHotspotFormFields(hs) {
     }
     if (editHsAutoTgBm) {
       editHsAutoTgBm.checked = hs.auto_tg_bm !== undefined && hs.auto_tg_bm !== null ? Boolean(hs.auto_tg_bm) : true;
+    }
+    const editHsShowServerLoad = document.getElementById("editHsShowServerLoad");
+    if (editHsShowServerLoad) {
+      editHsShowServerLoad.checked = hs.show_server_load_indicator !== undefined && hs.show_server_load_indicator !== null
+        ? Boolean(hs.show_server_load_indicator)
+        : !isNewHotspot;
+    }
+    const editHsShowServerLoadGlobalHint = document.getElementById("editHsShowServerLoadGlobalHint");
+    if (editHsShowServerLoadGlobalHint) {
+      const globalLoadOn = (typeof window !== "undefined" && typeof window.isShowServerLoadIndicatorEnabled === "function")
+        ? window.isShowServerLoadIndicatorEnabled()
+        : true;
+      editHsShowServerLoadGlobalHint.style.display = globalLoadOn ? "none" : "block";
     }
     const isAlive = !(hs && hs.hidden);
     if (editHsAliveToggle) {
@@ -15049,7 +15091,8 @@ export function startCreateNewHotspotWithType(netType) {
     bm_master_host: netProf.defaultHost || "",
     bm_master_port: netProf.defaultPort || 62031,
     bm_password: (cleanType === "xlx" || cleanType === "freedmr" || cleanType === "adn") ? "passw0rd" : "",
-    hidden: false
+    hidden: false,
+    show_server_load_indicator: false
   });
 
   applyEditHsNetworkTypeUI(cleanType, { applyDefaults: true, isNewHotspot: true });
@@ -15074,7 +15117,7 @@ export function startCreateNewHotspotWithType(netType) {
 }
 
 // ─── Online Credential Testing Handlers ────────────────────────────────────
-export function resetTestCredentialBtn(btn, defaultTitleKey = "hs_edit.btn_test_pwd_title", defaultTitle = "Test server connection with password") {
+export function resetTestCredentialBtn(btn, defaultTitleKey = "hs_edit.btn_test_pwd_title", defaultTitle = "Test server connection") {
   if (!btn) return;
   if (btn._resetTimer) {
     clearTimeout(btn._resetTimer);
@@ -17278,6 +17321,42 @@ export function initHotspotsManager() {
     });
   }
 
+  const editHsShowServerLoad = document.getElementById("editHsShowServerLoad");
+  if (editHsShowServerLoad && !editHsShowServerLoad._wired) {
+    editHsShowServerLoad._wired = true;
+    editHsShowServerLoad.addEventListener("change", async () => {
+      const editHsId = document.getElementById("editHsId");
+      const id = editHsId ? editHsId.value.trim() : "";
+      if (!id || id === "__new__") return;
+      const newVal = Boolean(editHsShowServerLoad.checked);
+      const target = (window.currentHotspots || []).find(h => h.id === id);
+      if (target) target.show_server_load_indicator = newVal;
+      const cardEl = document.querySelector(`.radio-container[data-hotspot-id="${CSS.escape ? CSS.escape(id) : id}"]`);
+      if (cardEl) {
+        cardEl.classList.toggle("hide-hs-server-load", !newVal);
+      }
+      if (newVal && typeof window !== "undefined" && window._lastServerCpuMetrics && typeof window.updateServerCpuIndicator === "function") {
+        window.requestAnimationFrame(() => window.updateServerCpuIndicator(window._lastServerCpuMetrics));
+      }
+      try {
+        const resp = await fetch(`/api/hotspots/${encodeURIComponent(id)}/show-server-load`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: newVal })
+        });
+        if (!resp.ok) throw new Error(resp.statusText || "HTTP error");
+        showToast(
+          newVal
+            ? (window.t ? window.t("hotspots.server_load_on", {}, "✅ Индикатор загрузки сервера для хотспота включён") : "✅ Индикатор загрузки сервера для хотспота включён")
+            : (window.t ? window.t("hotspots.server_load_off", {}, "⏸️ Индикатор загрузки сервера для хотспота скрыт") : "⏸️ Индикатор загрузки сервера для хотспота скрыт"),
+          2000
+        );
+      } catch (err) {
+        console.error("Failed to toggle show_server_load_indicator:", err);
+      }
+    });
+  }
+
   const settingsBtn = document.getElementById("settingsBtn");
   const closeSettingsBtn = document.getElementById("closeSettingsBtn");
   const settingsModal = document.getElementById("settingsModal");
@@ -17363,7 +17442,7 @@ export function initHotspotsManager() {
     if (el && !el._testResetWired) {
       el._testResetWired = true;
       el.addEventListener("input", () => {
-        resetTestCredentialBtn(document.getElementById("btnTestHsPassword"), "hs_edit.btn_test_pwd_title", "Test server connection with password");
+        resetTestCredentialBtn(document.getElementById("btnTestHsPassword"), "hs_edit.btn_test_pwd_title", "Test server connection");
       });
     }
   });
@@ -17665,8 +17744,21 @@ export function initHotspotsManager() {
       const editHsPort = document.getElementById("editHsPort");
       const editHsAutoconnect = document.getElementById("editHsAutoconnect");
       const editHsAutoTgBm = document.getElementById("editHsAutoTgBm");
+      const editHsShowServerLoad = document.getElementById("editHsShowServerLoad");
 
-      const networkTypeVal = (editHsNetworkType ? editHsNetworkType.value.trim().toLowerCase() : "bm") || "bm";
+      let networkTypeVal = (editHsNetworkType ? editHsNetworkType.value.trim().toLowerCase() : "");
+      if (!networkTypeVal && hotspotEditForm && hotspotEditForm.dataset && hotspotEditForm.dataset.networkType) {
+        networkTypeVal = hotspotEditForm.dataset.networkType.trim().toLowerCase();
+      }
+      if (!networkTypeVal && hotspotEditForm) {
+        for (const t of ["bm", "tgif", "freedmr", "adn", "dmrplus", "xlx", "ysf", "m17", "dstar", "svx", "allstar", "custom"]) {
+          if (hotspotEditForm.classList.contains(`hs-net-theme-${t}`)) {
+            networkTypeVal = t;
+            break;
+          }
+        }
+      }
+      networkTypeVal = networkTypeVal || "bm";
       const netProfile = getDmrNetworkProfile(networkTypeVal);
       const xlxModuleVal = ((editHsXlxModule ? editHsXlxModule.value.trim().toUpperCase() : "D") || "D").slice(0, 1);
       const xlxModTg = 4000 + Math.max(1, Math.min(26, xlxModuleVal.charCodeAt(0) - 64));
@@ -17680,7 +17772,9 @@ export function initHotspotsManager() {
       const isAllStar = networkTypeVal === "allstar";
       const isYsf = networkTypeVal === "ysf";
       const isM17 = networkTypeVal === "m17";
-      const isCallsignOnly = isAllStar || isM17;
+      const isDstar = networkTypeVal === "dstar";
+      const isSvx = networkTypeVal === "svx";
+      const isCallsignOnly = isAllStar || isM17 || isDstar || isSvx;
       const talkerAliasVal = isAllStar ? "" : (editHsTalkerAlias ? editHsTalkerAlias.value.trim() : "");
       const sendTalkerAliasVal = isAllStar ? false : (editHsSendTalkerAlias ? editHsSendTalkerAlias.checked : true);
       const editHsLocator = document.getElementById("editHsLocator");
@@ -17703,8 +17797,6 @@ export function initHotspotsManager() {
         return;
       }
       const ssidVal = isCallsignOnly ? 1 : (isNaN(parsedSsid) ? 1 : Math.max(1, Math.min(99, parsedSsid)));
-      const isDstar = (networkTypeVal === "dstar");
-      const isSvx = (networkTypeVal === "svx");
       let passwordVal = editHsPassword ? editHsPassword.value.trim() : "";
       if (isYsf || isM17 || isDstar) {
         passwordVal = "";
@@ -17715,15 +17807,20 @@ export function initHotspotsManager() {
       }
       const apiKeyVal = editHsApiKey ? editHsApiKey.value.trim() : "";
       const hostVal = (editHsHost ? editHsHost.value.trim() : "") || netProfile.defaultHost || "2322.master.brandmeister.network";
-      const portVal = parseInt(editHsPort ? editHsPort.value : String(netProfile.defaultPort || (isM17 ? 17000 : (isYsf ? 42000 : 62031))), 10) || netProfile.defaultPort || (isM17 ? 17000 : (isYsf ? 42000 : 62031));
-      const tg1Val = networkTypeVal === "xlx" ? 9 : ((isYsf || isM17) ? 0 : 9990);
-      const tg2Val = networkTypeVal === "xlx" ? xlxModTg : ((isYsf || isM17) ? 0 : 9990);
+      const fallbackDefaultPort = netProfile.defaultPort || (isM17 ? 17000 : (isYsf ? 42000 : (isDstar ? 30001 : (isSvx ? 5300 : 62031))));
+      const portVal = parseInt(editHsPort ? editHsPort.value : String(fallbackDefaultPort), 10) || fallbackDefaultPort;
+      const tg1Val = networkTypeVal === "xlx" ? 9 : ((isYsf || isM17 || isDstar || isSvx) ? 0 : 9990);
+      const tg2Val = networkTypeVal === "xlx" ? xlxModTg : ((isYsf || isM17 || isDstar || isSvx) ? 0 : 9990);
       const autoconnectVal = editHsAutoconnect ? editHsAutoconnect.checked : true;
       const autoTgBmVal = (networkTypeVal === "bm" && editHsAutoTgBm) ? editHsAutoTgBm.checked : false;
 
       const currentHotspots = (typeof window !== "undefined" && window.currentHotspots) || [];
       const existing = currentHotspots.find(h => h.id === id) || {};
       const autoRecordVal = existing.auto_record !== undefined ? Boolean(existing.auto_record) : true;
+      const isCreatingNew = (!id || id === "__new__");
+      const showServerLoadVal = editHsShowServerLoad
+        ? Boolean(editHsShowServerLoad.checked)
+        : (existing.show_server_load_indicator !== undefined ? Boolean(existing.show_server_load_indicator) : !isCreatingNew);
       const editHsAliveToggle = document.getElementById("editHsAliveToggle");
       const hiddenVal = editHsAliveToggle ? !editHsAliveToggle.checked : Boolean(existing.hidden);
 
@@ -17811,6 +17908,7 @@ export function initHotspotsManager() {
         collapsed: existing.collapsed !== undefined ? existing.collapsed : false,
         auto_tg_bm: autoTgBmVal,
         auto_record: autoRecordVal,
+        show_server_load_indicator: showServerLoadVal,
       };
       if (id && id !== "__new__") {
         payload.id = id;
@@ -17850,6 +17948,9 @@ export function initHotspotsManager() {
           window.triggerModalSavePulse(hotspotEditForm, { closeSettings: false });
         }
 
+        if (isSvx) {
+          await refreshSvxServers(true);
+        }
         await loadHotspots();
         if (savedHs && savedHs.id) {
           populateEditHotspotFormFields(savedHs);
@@ -18015,6 +18116,13 @@ export function initHotspotsManager() {
       if (target.id === "editHsSelect" || (target.closest && (target.closest(".hs-manager-toolbar") || target.closest("#editHsCustomDropdown")))) {
         return;
       }
+      if (target.id === "editHsShowServerLoad") {
+        const curEditIdEl = document.getElementById("editHsId");
+        const curEditId = curEditIdEl ? curEditIdEl.value.trim() : "";
+        if (curEditId && curEditId !== "__new__") {
+          return;
+        }
+      }
       const tag = target.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
         if (target.type === "button" || target.type === "submit" || target.type === "reset") return;
@@ -18168,6 +18276,12 @@ export function setM17DashAutoOpen(cid = "default", enabled = false) {
 }
 
 async function _sendM17ModuleUpdate(card, cid, patch) {
+  if (window.isDemoMode) {
+    if (typeof showToast === "function") {
+      showToast(window.t ? window.t("demo.readonly_toast", {}, "Недоступно в ознакомительном демо-режиме") : "Недоступно в ознакомительном демо-режиме", 2500);
+    }
+    return null;
+  }
   const curCid = resolveHotspotId((card && card.dataset.hotspotId) || cid || "default");
   const resp = await fetch("/api/m17/module", {
     method: "POST",
@@ -18175,6 +18289,9 @@ async function _sendM17ModuleUpdate(card, cid, patch) {
     body: JSON.stringify({ hotspot_id: curCid, ...patch }),
   });
   const data = await resp.json().catch(() => ({}));
+  if (!resp.ok && typeof showToast === "function") {
+    showToast(data.detail || data.message || (window.t ? window.t("demo.readonly_toast", {}, "Недоступно в ознакомительном демо-режиме") : "Недоступно в ознакомительном демо-режиме"), 2500);
+  }
   if (data && data.hotspot && card) {
     updateCardM17Panel(card, data.hotspot);
   }
@@ -18660,6 +18777,12 @@ export function updateCardM17Panel(card, hs) {
           return;
         }
         if (action === "echo") {
+          if (window.isDemoMode) {
+            if (typeof showToast === "function") {
+              showToast(window.t ? window.t("demo.readonly_toast", {}, "Недоступно в ознакомительном демо-режиме") : "Недоступно в ознакомительном демо-режиме", 2500);
+            }
+            return;
+          }
           try {
             let detectedEchoMod = "";
             let refLabel = String((curHs && curHs.m17_reflector) || "M17").trim() || "M17";
@@ -18806,13 +18929,19 @@ export function setDstarDashAutoOpen(cid = "default", enabled = false) {
 }
 
 function _ensureDstarDashDrawer(card) {
+  if (!card) return null;
   let drawer = card.querySelector(".dstar-dash-drawer");
-  if (!drawer) {
-    drawer = document.createElement("div");
-    drawer.className = "dstar-dash-drawer";
-    drawer.style.display = "none";
-    const body = card.querySelector(".radio-body") || card;
-    body.appendChild(drawer);
+  if (drawer) return drawer;
+  const screen = card.querySelector(".radio-screen");
+  if (!screen) return null;
+  const vfoTs1 = screen.querySelector(".vfo-ts1-row");
+  drawer = document.createElement("div");
+  drawer.className = "dstar-dash-drawer";
+  drawer.style.display = "none";
+  if (vfoTs1 && vfoTs1.parentElement === screen) {
+    vfoTs1.insertAdjacentElement("afterend", drawer);
+  } else {
+    screen.appendChild(drawer);
   }
   return drawer;
 }
@@ -19152,27 +19281,35 @@ export function updateCardDstarPanel(card, hs) {
   const protoVal = String((targetHs && targetHs.dstar_protocol) || "dextra").toUpperCase();
   const refName = String((targetHs && (targetHs.dstar_reflector || targetHs.dstar_reflector_name)) || "XLX250").trim();
 
-  // Mount & update triple button REF -Modules- ECHO
+  // Mount & update triple button REF -Modules- ECHO inside .ptt-side-left (before .quick-tg-box)
   let tripleBtn = dstarTripleExisting;
   if (!tripleBtn) {
-    const pttSideCluster = card.querySelector(".ptt-side-cluster");
-    if (pttSideCluster) {
-      tripleBtn = document.createElement("div");
-      tripleBtn.className = "btn-srch-tg-id btn-dstar-triple";
+    const pttSideLeft = card.querySelector(".ptt-side-left") || card.querySelector(".ptt-side-cluster");
+    if (pttSideLeft) {
+      tripleBtn = document.createElement("button");
+      tripleBtn.type = "button";
+      tripleBtn.className = "btn-ptt-side-half btn-dstar-triple";
       const tRef = window.t ? window.t("dstar.triple_ref_title", {}, "Каталог рефлекторов D-STAR") : "Каталог рефлекторов D-STAR";
       const tMod = window.t ? window.t("dstar.triple_mod_title", {}, "Выбор модуля A–Z") : "Выбор модуля A–Z";
       const tEcho = window.t ? window.t("dstar.triple_echo_title", {}, "Echo Test (переключить на модуль эха)") : "Echo Test (переключить на модуль эха)";
       tripleBtn.innerHTML = `
-        <span class="m17-seg m17-seg-ref" data-action="ref" title="${safeEscapeHtml(tRef)}" data-i18n-title="dstar.triple_ref_title">REF</span>
-        <span class="m17-seg m17-seg-mod" data-action="modules" title="${safeEscapeHtml(tMod)}" data-i18n-title="dstar.triple_mod_title">Mod</span>
-        <span class="m17-seg m17-seg-echo" data-action="echo" title="${safeEscapeHtml(tEcho)}" data-i18n-title="dstar.triple_echo_title">ECHO</span>
+        <span class="srch-split-seg dstar-seg-ref" data-action="ref" title="${safeEscapeHtml(tRef)}" data-i18n-title="dstar.triple_ref_title"><span class="dstar-txt-ref">REF</span></span>
+        <span class="srch-seg-sep">--</span>
+        <span class="srch-split-seg dstar-seg-modules" data-action="modules" title="${safeEscapeHtml(tMod)}" data-i18n-title="dstar.triple_mod_title"><span class="dstar-txt-modules">Modules</span></span>
+        <span class="srch-seg-sep">--</span>
+        <span class="srch-split-seg dstar-seg-echo" data-action="echo" title="${safeEscapeHtml(tEcho)}" data-i18n-title="dstar.triple_echo_title"><span class="dstar-txt-echo">ECHO</span></span>
       `;
-      pttSideCluster.appendChild(tripleBtn);
+      const quickBox = pttSideLeft.querySelector(".quick-tg-box");
+      if (quickBox) {
+        pttSideLeft.insertBefore(tripleBtn, quickBox);
+      } else {
+        pttSideLeft.appendChild(tripleBtn);
+      }
     }
   }
   if (tripleBtn) {
     tripleBtn.style.display = "inline-flex";
-    const echoSeg = tripleBtn.querySelector(".m17-seg-echo");
+    const echoSeg = tripleBtn.querySelector(".dstar-seg-echo");
     if (echoSeg) {
       echoSeg.classList.toggle("is-echo-active", modVal === "E");
     }
@@ -19220,10 +19357,10 @@ export function updateCardDstarPanel(card, hs) {
     }
   }
 
-  // Mount & update .dstar-control-bar
+  // Mount & update .dstar-control-bar inside .ptt-section (matching .m17-control-bar placement)
   let dstarBar = bar;
+  const pttSection = card.querySelector(".ptt-section") || card;
   if (!dstarBar) {
-    const parent = card.querySelector(".radio-header") || card;
     dstarBar = document.createElement("div");
     dstarBar.className = "dstar-control-bar";
     const barRefT = window.t ? window.t("dstar.bar_ref_title", {}, "Рефлектор D-STAR") : "Рефлектор D-STAR";
@@ -19235,7 +19372,7 @@ export function updateCardDstarPanel(card, hs) {
         <span class="dstar-bar-label">REF:</span> <span class="dstar-ref-val">${safeEscapeHtml(refName)} ${safeEscapeHtml(modVal)}</span>
       </button>
       <button type="button" class="dstar-bar-chip btn-dstar-bar-mod" title="${safeEscapeHtml(barModT)}" data-i18n-title="dstar.triple_mod_title">
-        <span class="dstar-bar-label">MOD:</span> <span class="dstar-mod-val">${safeEscapeHtml(modVal)}</span>
+        <span class="dstar-bar-label">MOD:</span> <span class="dstar-mod-val">${safeEscapeHtml(modVal)}</span> ▾
       </button>
       <button type="button" class="dstar-bar-chip btn-dstar-bar-proto" title="${safeEscapeHtml(barProtoT)}" data-i18n-title="dstar.bar_proto_title">
         <span class="dstar-bar-label">PROTO:</span> <span class="dstar-proto-val">${safeEscapeHtml(protoVal)}</span>
@@ -19244,7 +19381,9 @@ export function updateCardDstarPanel(card, hs) {
         <span class="dstar-bar-label">DASH:</span> <span class="dstar-dash-val">LIVE</span>
       </button>
     `;
-    parent.appendChild(dstarBar);
+    pttSection.appendChild(dstarBar);
+  } else if (dstarBar.parentElement !== pttSection) {
+    pttSection.appendChild(dstarBar);
   }
   if (dstarBar) {
     dstarBar.style.display = "flex";
@@ -19262,7 +19401,11 @@ export function updateCardDstarPanel(card, hs) {
         refBtn.addEventListener("click", (e) => {
           e.stopPropagation();
           const curCid = resolveHotspotId(card.dataset.hotspotId || cid);
-          openDstarModulesPopover(card, curCid, refBtn);
+          if (typeof window.openMyContactsModal === "function") {
+            window.openMyContactsModal(curCid, "dstar_dir");
+          } else {
+            openDstarModulesPopover(card, curCid, refBtn);
+          }
         });
       }
       const modBtn = dstarBar.querySelector(".btn-dstar-bar-mod");
@@ -19309,9 +19452,11 @@ export function updateCardDstarPanel(card, hs) {
   if (quickInput) {
     quickInput.placeholder = window.t ? window.t("dstar.quick_input_placeholder", {}, "XLX250 B / MOD") : "XLX250 B / MOD";
   }
-  const pttTarget = card.querySelector(".ptt-tg-id, .ptt-target-label");
-  if (pttTarget) {
-    pttTarget.textContent = `${refName} ${modVal}`;
+  if (typeof updateCardTsAudioModeUI === "function") {
+    updateCardTsAudioModeUI(card, cid);
+  }
+  if (typeof window !== "undefined" && typeof window.updateCardPttHint === "function") {
+    window.updateCardPttHint(card);
   }
 }
 
@@ -19337,13 +19482,19 @@ export function setSvxDashAutoOpen(cid = "default", enabled = false) {
 }
 
 function _ensureSvxDashDrawer(card) {
+  if (!card) return null;
   let drawer = card.querySelector(".svx-dash-drawer");
-  if (!drawer) {
-    drawer = document.createElement("div");
-    drawer.className = "svx-dash-drawer";
-    drawer.style.display = "none";
-    const body = card.querySelector(".radio-body") || card;
-    body.appendChild(drawer);
+  if (drawer) return drawer;
+  const screen = card.querySelector(".radio-screen");
+  if (!screen) return null;
+  const vfoTs1 = screen.querySelector(".vfo-ts1-row");
+  drawer = document.createElement("div");
+  drawer.className = "svx-dash-drawer";
+  drawer.style.display = "none";
+  if (vfoTs1 && vfoTs1.parentElement === screen) {
+    vfoTs1.insertAdjacentElement("afterend", drawer);
+  } else {
+    screen.appendChild(drawer);
   }
   return drawer;
 }
@@ -19508,13 +19659,20 @@ export async function renderSvxReflectorDashboard(card, cid, force = false) {
     const data = await resp.json().catch(() => ({}));
     if (data.status !== "ok") return;
 
-    const host = String(data.host || "SVX").trim();
-    const activeTg = Number(data.active_tg || 0);
+    const liveObj = (data.live && typeof data.live === "object") ? data.live : {};
+    const host = String(data.server_name || data.host || "SVX").trim();
+    const activeTg = Number(data.active_tg !== undefined ? data.active_tg : (data.selected_tg !== undefined ? data.selected_tg : (liveObj.selected_tg || 0)));
     const talker = String(data.current_talker || "").trim();
-    const monTgs = Array.isArray(data.monitor_tgs) ? data.monitor_tgs : [];
-    const nodes = Array.isArray(data.connected_nodes) ? data.connected_nodes : [];
-    const lastHeard = Array.isArray(data.last_heard) ? data.last_heard : [];
-    const protoVer = String(data.proto_version || "2.0");
+    const monTgs = Array.isArray(data.monitor_tgs) ? data.monitor_tgs : (Array.isArray(liveObj.monitor_tgs) ? liveObj.monitor_tgs : []);
+    const nodes = Array.isArray(data.connected_nodes) ? data.connected_nodes : (Array.isArray(liveObj.nodes) ? liveObj.nodes : []);
+    const lastHeard = Array.isArray(data.last_heard) ? data.last_heard : (Array.isArray(liveObj.last_heard) ? liveObj.last_heard : []);
+    const protoVer = String(data.proto_version || liveObj.proto_ver || "2.0").replace(/^[vV]/, "");
+    const targetHsNow = getCurrentHotspots().find(h => h.id === curCid);
+    if (targetHsNow) {
+      targetHsNow.svx_connected_nodes_count = nodes.length;
+    }
+    const nodesValBadge = card.querySelector(".svx-nodes-val");
+    if (nodesValBadge) nodesValBadge.textContent = String(nodes.length);
 
     const tgDisp = activeTg === 0 ? "0 (Standby)" : String(activeTg);
     const talkerActiveTxt = window.t ? window.t("svx.dash_talker_active", { talker: String(talker || ""), tg: activeTg }, `🎙️ Говорит: ${talker} на TG ${activeTg}`) : `🎙️ Говорит: ${talker} на TG ${activeTg}`;
@@ -19737,27 +19895,35 @@ export function updateCardSvxPanel(card, hs) {
   const monCount = Array.isArray(targetHs && targetHs.svx_monitor_tgs) ? targetHs.svx_monitor_tgs.length : 0;
   const nodesCount = Number((targetHs && targetHs.svx_connected_nodes_count) || 0);
 
-  // Mount & update triple button TG -Monitor- TG0
+  // Mount & update triple button TG -Monitor- TG0 inside .ptt-side-left (before .quick-tg-box)
   let tripleBtn = svxTripleExisting;
   if (!tripleBtn) {
-    const pttSideCluster = card.querySelector(".ptt-side-cluster");
-    if (pttSideCluster) {
-      tripleBtn = document.createElement("div");
-      tripleBtn.className = "btn-srch-tg-id btn-svx-triple";
+    const pttSideLeft = card.querySelector(".ptt-side-left") || card.querySelector(".ptt-side-cluster");
+    if (pttSideLeft) {
+      tripleBtn = document.createElement("button");
+      tripleBtn.type = "button";
+      tripleBtn.className = "btn-ptt-side-half btn-svx-triple";
       const tSvxTg = window.t ? window.t("svx.triple_tg_title", {}, "Каталог разговорных групп SVX") : "Каталог разговорных групп SVX";
       const tSvxMon = window.t ? window.t("svx.triple_mon_title", {}, "Мониторинг групп SVX") : "Мониторинг групп SVX";
       const tSvxTg0 = window.t ? window.t("svx.triple_tg0_title", {}, "Standby / TG 0 (повторный клик вернёт группу)") : "Standby / TG 0 (повторный клик вернёт группу)";
       tripleBtn.innerHTML = `
-        <span class="m17-seg svx-seg-tg" data-action="tg" title="${safeEscapeHtml(tSvxTg)}" data-i18n-title="svx.triple_tg_title">TG</span>
-        <span class="m17-seg svx-seg-mon" data-action="monitor" title="${safeEscapeHtml(tSvxMon)}" data-i18n-title="svx.triple_mon_title">Mon</span>
-        <span class="m17-seg svx-seg-tg0" data-action="tg0" title="${safeEscapeHtml(tSvxTg0)}" data-i18n-title="svx.triple_tg0_title">TG0</span>
+        <span class="srch-split-seg svx-seg-tg" data-action="tg" title="${safeEscapeHtml(tSvxTg)}" data-i18n-title="svx.triple_tg_title"><span class="svx-txt-tg">TG</span></span>
+        <span class="srch-seg-sep">--</span>
+        <span class="srch-split-seg svx-seg-mon" data-action="monitor" title="${safeEscapeHtml(tSvxMon)}" data-i18n-title="svx.triple_mon_title"><span class="svx-txt-mon">Mon</span></span>
+        <span class="srch-seg-sep">--</span>
+        <span class="srch-split-seg svx-seg-zero" data-action="tg0" title="${safeEscapeHtml(tSvxTg0)}" data-i18n-title="svx.triple_tg0_title"><span class="svx-txt-zero">TG0</span></span>
       `;
-      pttSideCluster.appendChild(tripleBtn);
+      const quickBox = pttSideLeft.querySelector(".quick-tg-box");
+      if (quickBox) {
+        pttSideLeft.insertBefore(tripleBtn, quickBox);
+      } else {
+        pttSideLeft.appendChild(tripleBtn);
+      }
     }
   }
   if (tripleBtn) {
     tripleBtn.style.display = "inline-flex";
-    const tg0Seg = tripleBtn.querySelector(".svx-seg-tg0");
+    const tg0Seg = tripleBtn.querySelector(".svx-seg-zero");
     if (tg0Seg) {
       tg0Seg.classList.toggle("is-tg0-active", curTg === 0);
     }
@@ -19794,10 +19960,10 @@ export function updateCardSvxPanel(card, hs) {
     }
   }
 
-  // Mount & update .svx-control-bar
+  // Mount & update .svx-control-bar inside .ptt-section (matching .m17-control-bar placement)
   let svxBar = bar;
+  const pttSection = card.querySelector(".ptt-section") || card;
   if (!svxBar) {
-    const parent = card.querySelector(".radio-header") || card;
     svxBar = document.createElement("div");
     svxBar.className = "svx-control-bar";
     const sBarTg = window.t ? window.t("svx.bar_tg_title", {}, "Выбор TG") : "Выбор TG";
@@ -19806,10 +19972,10 @@ export function updateCardSvxPanel(card, hs) {
     const sBarCodec = window.t ? window.t("svx.bar_codec_title", {}, "Кодек SVX") : "Кодек SVX";
     svxBar.innerHTML = `
       <button type="button" class="svx-bar-chip btn-svx-bar-tg" title="${safeEscapeHtml(sBarTg)}" data-i18n-title="svx.bar_tg_title">
-        <span class="svx-bar-label">TG:</span> <span class="svx-tg-val">${curTg}</span>
+        <span class="svx-bar-label">TG:</span> <span class="svx-tg-val">${curTg}</span> ▾
       </button>
       <button type="button" class="svx-bar-chip btn-svx-bar-mon" title="${safeEscapeHtml(sBarMon)}" data-i18n-title="svx.bar_mon_title">
-        <span class="svx-bar-label">MON:</span> <span class="svx-mon-val">${monCount}</span>
+        <span class="svx-bar-label">MON:</span> <span class="svx-mon-val">${monCount}</span> ▾
       </button>
       <button type="button" class="svx-bar-chip btn-svx-bar-nodes" title="${safeEscapeHtml(sBarNodes)}" data-i18n-title="svx.bar_nodes_title">
         <span class="svx-bar-label">NODES:</span> <span class="svx-nodes-val">${nodesCount}</span>
@@ -19818,7 +19984,9 @@ export function updateCardSvxPanel(card, hs) {
         <span class="svx-bar-label">OPUS</span>
       </button>
     `;
-    parent.appendChild(svxBar);
+    pttSection.appendChild(svxBar);
+  } else if (svxBar.parentElement !== pttSection) {
+    pttSection.appendChild(svxBar);
   }
   if (svxBar) {
     svxBar.style.display = "flex";
@@ -19874,9 +20042,11 @@ export function updateCardSvxPanel(card, hs) {
   if (quickInput) {
     quickInput.placeholder = window.t ? window.t("svx.quick_input_placeholder", {}, "TG # (240, 250...)") : "TG # (240, 250...)";
   }
-  const pttTarget = card.querySelector(".ptt-tg-id, .ptt-target-label");
-  if (pttTarget) {
-    pttTarget.textContent = curTg === 0 ? "TG 0 (Standby)" : `TG ${curTg}`;
+  if (typeof updateCardTsAudioModeUI === "function") {
+    updateCardTsAudioModeUI(card, cid);
+  }
+  if (typeof window !== "undefined" && typeof window.updateCardPttHint === "function") {
+    window.updateCardPttHint(card);
   }
 }
 window.updateCardDstarPanel = updateCardDstarPanel;

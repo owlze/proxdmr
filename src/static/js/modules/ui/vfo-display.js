@@ -499,6 +499,81 @@ export function updateCardPttHintForSlot(card, targetSlot = null) {
     return;
   }
 
+  // Проверка на режим D-STAR (DExtra / DCS / DPlus)
+  const isDstar = (netType === "dstar" || card.classList.contains("card-net-dstar") || card.dataset.networkType === "dstar");
+  if (isDstar) {
+    if (ts1El) ts1El.style.display = "none";
+    if (ts2El) ts2El.style.display = "none";
+    if (legacyBadge) legacyBadge.style.display = "none";
+    if (pttBtn && !isSwlMode) {
+      pttBtn.classList.remove("hover-slot-1", "hover-slot-2");
+      pttBtn.removeAttribute("title");
+      pttBtn.removeAttribute("data-i18n-title");
+    }
+    const hsList = (typeof window !== "undefined" && window.currentHotspots) || (typeof getCurrentHotspots === "function" ? getCurrentHotspots() : []);
+    const hs = hsList.find(h => String(h.id) === String(cid)) || (cid === "default" ? hsList[0] : null);
+    const refId = String((hs && hs.dstar_reflector) || "XLX250").trim();
+    const modCh = String((hs && hs.dstar_module) || "D").trim().toUpperCase();
+    const protoStr = String((hs && hs.dstar_protocol) || "dextra").trim().toUpperCase();
+    const refName = String((hs && hs.dstar_reflector_name) || `${refId} (${protoStr})`).trim();
+    const isRo = Boolean(hs && hs.dstar_rx_only);
+    const labelStr = isRo ? `${refId} ${modCh} (RX)` : `${refId} ${modCh}`;
+    if (infoEl) {
+      infoEl.textContent = labelStr;
+      infoEl.className = "ptt-target-info is-dstar-ref";
+    }
+    if (descEl) {
+      const dstarChanged = _setTextIfChanged(descEl, refName);
+      descEl.title = `${labelStr} · ${refName}`;
+      descEl.style.display = "";
+      const fitKey = `${refName}|${descEl.clientWidth}`;
+      if (dstarChanged || descEl.dataset.pxiFitKey !== fitKey) {
+        descEl.dataset.pxiFitKey = fitKey;
+        adjustPttDescFontSize(descEl, infoEl, refName);
+      }
+    }
+    if (legacyHint) {
+      legacyHint.textContent = `D-STAR ➔ ${labelStr} (${refName})`;
+    }
+    return;
+  }
+
+  // Проверка на режим SVXReflector (FM / Opus)
+  const isSvx = (netType === "svx" || card.classList.contains("card-net-svx") || card.dataset.networkType === "svx");
+  if (isSvx) {
+    if (ts1El) ts1El.style.display = "none";
+    if (ts2El) ts2El.style.display = "none";
+    if (legacyBadge) legacyBadge.style.display = "none";
+    if (pttBtn && !isSwlMode) {
+      pttBtn.classList.remove("hover-slot-1", "hover-slot-2");
+      pttBtn.removeAttribute("title");
+      pttBtn.removeAttribute("data-i18n-title");
+    }
+    const hsList = (typeof window !== "undefined" && window.currentHotspots) || (typeof getCurrentHotspots === "function" ? getCurrentHotspots() : []);
+    const hs = hsList.find(h => String(h.id) === String(cid)) || (cid === "default" ? hsList[0] : null);
+    const svxTg = Number((hs && hs.svx_tg !== undefined && hs.svx_tg !== null) ? hs.svx_tg : 1);
+    const srvName = String((hs && (hs.svx_server_name || hs.svx_host || hs.bm_master_host)) || "SVXReflector").trim();
+    const labelStr = svxTg === 0 ? "TG 0 (Standby)" : `TG ${svxTg}`;
+    if (infoEl) {
+      infoEl.textContent = labelStr;
+      infoEl.className = "ptt-target-info is-svx-tg";
+    }
+    if (descEl) {
+      const svxChanged = _setTextIfChanged(descEl, srvName);
+      descEl.title = `${labelStr} · ${srvName}`;
+      descEl.style.display = "";
+      const fitKey = `${srvName}|${descEl.clientWidth}`;
+      if (svxChanged || descEl.dataset.pxiFitKey !== fitKey) {
+        descEl.dataset.pxiFitKey = fitKey;
+        adjustPttDescFontSize(descEl, infoEl, srvName);
+      }
+    }
+    if (legacyHint) {
+      legacyHint.textContent = `SVX ➔ ${labelStr} (${srvName})`;
+    }
+    return;
+  }
+
   // Для цифровых режимов (DMR, XLX): восстанавливаем видимость слотов и подсказку PTT
   if (ts1El) ts1El.style.display = "";
   if (ts2El) ts2El.style.display = "";
@@ -615,7 +690,9 @@ export function updateCardModeBadge(card) {
   const isAllStar = (netType === "allstar" || card.classList.contains("card-net-allstar") || card.dataset.networkType === "allstar");
   const isYsf = (netType === "ysf" || card.classList.contains("card-net-ysf") || card.dataset.networkType === "ysf");
   const isM17 = (netType === "m17" || card.classList.contains("card-net-m17") || card.dataset.networkType === "m17");
-  const isSingleChannel = isAllStar || isYsf || isM17;
+  const isDstar = (netType === "dstar" || card.classList.contains("card-net-dstar") || card.dataset.networkType === "dstar");
+  const isSvx = (netType === "svx" || card.classList.contains("card-net-svx") || card.dataset.networkType === "svx");
+  const isSingleChannel = isAllStar || isYsf || isM17 || isDstar || isSvx;
 
   const _resHid = (v) => (typeof window !== "undefined" && typeof window.resolveHotspotId === "function")
     ? window.resolveHotspotId(v)
@@ -701,8 +778,10 @@ export function updateCardTgDisplay(card) {
   const isYsf = (netType === "ysf" || card.classList.contains("card-net-ysf"));
   const isM17 = (netType === "m17" || card.classList.contains("card-net-m17"));
   const isAsl = (netType === "allstar" || card.classList.contains("card-net-allstar"));
-  const isSingleCard = isYsf || isAsl || isM17;
-  const isNonMccNet = (netType === "tgif" || netType === "xlx" || isYsf || isM17);
+  const isDstar = (netType === "dstar" || card.classList.contains("card-net-dstar"));
+  const isSvx = (netType === "svx" || card.classList.contains("card-net-svx"));
+  const isSingleCard = isYsf || isAsl || isM17 || isDstar || isSvx;
+  const isNonMccNet = (netType === "tgif" || netType === "xlx" || isYsf || isM17 || isDstar || isSvx);
   const tg1 = getHotspotTg(cid, 1);
   const tg2 = getHotspotTg(cid, 2);
   const now = Date.now() / 1000;

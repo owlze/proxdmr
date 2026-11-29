@@ -686,10 +686,11 @@ export class SummaryTtsReader {
     const s = window.transcriberSettings || {};
     const soloMode = (s.tts_mute_others !== false);
     const rawDuck = (s.tts_ducking_level !== undefined && s.tts_ducking_level !== null)
-      ? s.tts_ducking_level
-      : 0.80;
+      ? Number(s.tts_ducking_level)
+      : 0.03;
+    const normDuck = Number.isFinite(rawDuck) ? (rawDuck > 1.0 ? rawDuck / 100.0 : rawDuck) : 0.03;
     const duckLevel = enable
-      ? Math.max(0.0, Math.min(1.0, Number(rawDuck)))
+      ? Math.max(0.0, Math.min(0.25, normDuck))
       : 1.0;
     const activeHid = this.activeHotspotId || "default";
     const activeSlot = parseInt(this.activeSlot, 10) || 1;

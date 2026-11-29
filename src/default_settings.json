@@ -22,7 +22,7 @@
   "bg_color_light": "#f4f6f8",
   "enable_network_colors": true,
   "network_brand_colors": {},
-  "border_radius": 5,
+  "border_radius": 3,
   "language": "en",
   "transcriber_enabled": false,
   "transcriber_api_key": "",
@@ -56,7 +56,7 @@
   "hamqth_username": "",
   "hamqth_password": "",
   "client_settings": {
-    "border_radius": 5,
+    "border_radius": 3,
     "audio_rx": {
       "agc_enabled": true,
       "boost_pct": 100,
@@ -202,7 +202,7 @@
       "active_slot": 1
     },
     "storage_dump": {
-      "proxdmr_border_radius": 5,
+      "proxdmr_border_radius": 3,
       "proxdmr_audio_rx_active_preset": "3",
       "proxdmr_asl_audio_rx_active_preset": "1",
       "proxdmr_audio_tx_active_preset": "1",
@@ -384,8 +384,8 @@
     "seam_beep": true,
     "seam_beep_pattern": "600 120, 877 80",
     "min_duration_sec": 2.0,
-    "max_storage_mb": 1024,
-    "max_storage_gb": 1.0,
+    "max_storage_mb": 500,
+    "max_storage_gb": 0.49,
     "auto_cleanup": true,
     "gap_threshold_sec": 1.2
   },

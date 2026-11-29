@@ -4,7 +4,7 @@ import {
   formatCaptionHtml,
   renderTranscriptionSummary,
   updateLogTranscriptionPopoverIfActive
-} from './transcription.js?v=2.9.787';
+} from './transcription.js?v=2.9.830';
 import {
   getHotspotMute,
   getPersistentHotspotMute,
@@ -14,7 +14,7 @@ import {
   updateHotspotCardMuteUI,
   getHotspotTsAudioMode,
   setHotspotTsAudioMode
-} from '../audio/routing.js?v=2.9.792';
+} from '../audio/routing.js?v=2.9.841';
 
 /**
  * ProxDMR AI Speech Transcriber & Teleprompter Module
@@ -2832,11 +2832,12 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
   const curEngine = (s.tts_engine && ["gemini", "groq", "piper", "browser", "silero", "supertonic"].includes(s.tts_engine)) ? s.tts_engine : "piper";
   const curModel = s.tts_model || (curEngine === "groq" ? "canopylabs/orpheus-v1-english" : "gemini-3.1-flash-tts-preview");
   const curVoice = s.tts_voice || (curEngine === "piper" ? "ru_RU-terra5871-medium" : "auto");
-  const rawDuck = (s.tts_ducking_level !== undefined) ? s.tts_ducking_level : 0.80;
-  const duckLevel = rawDuck;
-  const duckPercent = Math.round(duckLevel * 100);
-  const rawPauseDuck = (s.tts_pause_ducking_level !== undefined && s.tts_pause_ducking_level !== null) ? s.tts_pause_ducking_level : 1.0;
-  const pauseDuckPercent = Math.round(rawPauseDuck * 100);
+  const rawDuck = (s.tts_ducking_level !== undefined && s.tts_ducking_level !== null) ? Number(s.tts_ducking_level) : 0.03;
+  const duckLevel = Number.isFinite(rawDuck) ? Math.max(0.0, Math.min(0.25, rawDuck > 1.0 ? rawDuck / 100.0 : rawDuck)) : 0.03;
+  const duckPercent = Math.max(0, Math.min(25, Math.round(duckLevel * 100)));
+  const rawPauseDuck = (s.tts_pause_ducking_level !== undefined && s.tts_pause_ducking_level !== null) ? Number(s.tts_pause_ducking_level) : 0.13;
+  const pauseDuckLevel = Number.isFinite(rawPauseDuck) ? Math.max(0.0, Math.min(0.25, rawPauseDuck > 1.0 ? rawPauseDuck / 100.0 : rawPauseDuck)) : 0.13;
+  const pauseDuckPercent = Math.max(0, Math.min(25, Math.round(pauseDuckLevel * 100)));
   const curSolo = (s.tts_mute_others !== undefined) ? Boolean(s.tts_mute_others) : true;
   const curAnnounce = (s.tts_announce_callsign !== undefined) ? Boolean(s.tts_announce_callsign) : false;
   const curSkipShort = (s.tts_skip_short_callsign !== undefined) ? Boolean(s.tts_skip_short_callsign) : true;
@@ -2844,7 +2845,6 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
   const curStyle = s.tts_style || "radio";
 
   const duckMute = window.t ? window.t("transcriber.tts_ducking_mute", {}, "0% (тишина)") : "0% (тишина)";
-  const duckNone = window.t ? window.t("transcriber.tts_ducking_none", {}, "100% (без приглушения)") : "100% (без приглушения)";
 
   // Header
   const header = document.createElement("div");
@@ -2951,27 +2951,27 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
     <select class="tts-quick-select" id="ttsQuickVoice"></select>
   `;
 
-  // 4. Ducking range slider (during speech)
+  // 4. Ducking range slider (during speech, max 25%)
   const rowDucking = document.createElement("div");
   rowDucking.className = "tts-quick-row";
   rowDucking.innerHTML = `
     <div class="tts-quick-row-header">
       <label class="tts-quick-label" for="ttsQuickDucking">${window.t ? window.t("transcriber.tts_ducking_lbl", {}, "🎚️ Громкость эфира при озвучке перевода:") : "🎚️ Громкость эфира при озвучке перевода:"}</label>
-      <span class="tts-quick-val" id="ttsQuickDuckingVal">${duckPercent === 0 ? duckMute : (duckPercent === 100 ? duckNone : `${duckPercent}%`)}</span>
+      <span class="tts-quick-val" id="ttsQuickDuckingVal">${duckPercent === 0 ? duckMute : `${duckPercent}%`}</span>
     </div>
-    <input type="range" class="tts-quick-range" id="ttsQuickDucking" min="0" max="100" step="1" value="${duckPercent}">
+    <input type="range" class="tts-quick-range" id="ttsQuickDucking" min="0" max="25" step="1" value="${duckPercent}">
   `;
 
-  // 4b. Pause Ducking range slider (in pauses between speech)
+  // 4b. Pause Ducking range slider (in pauses between speech, max 25%)
   const rowPauseDucking = document.createElement("div");
   rowPauseDucking.className = "tts-quick-row";
   rowPauseDucking.innerHTML = `
     <div class="tts-quick-row-header">
       <label class="tts-quick-label" for="ttsQuickPauseDucking">${window.t ? window.t("transcriber.tts_pause_ducking_lbl", {}, "🎚️ Громкость эфира в паузах перевода:") : "🎚️ Громкость эфира в паузах перевода:"}</label>
-      <span class="tts-quick-val" id="ttsQuickPauseDuckingVal">${pauseDuckPercent === 0 ? duckMute : (pauseDuckPercent === 100 ? duckNone : `${pauseDuckPercent}%`)}</span>
+      <span class="tts-quick-val" id="ttsQuickPauseDuckingVal">${pauseDuckPercent === 0 ? duckMute : `${pauseDuckPercent}%`}</span>
     </div>
-    <input type="range" class="tts-quick-range" id="ttsQuickPauseDucking" min="0" max="100" step="1" value="${pauseDuckPercent}">
-    <div style="font-size: 0.72rem; color: #8b949e; margin-top: 2px;">${window.t ? window.t("transcriber.tts_pause_ducking_hint", {}, "0% — тишина в паузах, 10-20% — тихий фон, 100% — без приглушения") : "0% — тишина в паузах, 10-20% — тихий фон, 100% — без приглушения"}</div>
+    <input type="range" class="tts-quick-range" id="ttsQuickPauseDucking" min="0" max="25" step="1" value="${pauseDuckPercent}">
+    <div style="font-size: 0.72rem; color: #8b949e; margin-top: 2px;">${window.t ? window.t("transcriber.tts_pause_ducking_hint", {}, "0% — тишина в паузах, 10–15% — тихий фон, 25% — максимум") : "0% — тишина в паузах, 10–15% — тихий фон, 25% — максимум"}</div>
   `;
 
   // 5. Solo mode and Announce callsign checkboxes (stacked vertically and left-aligned)
@@ -3236,13 +3236,14 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
     });
   }
 
-  // Wire Ducking range input display and live ducking
+  // Wire Ducking range input display and live ducking (0..25%)
   const rngDucking = popup.querySelector("#ttsQuickDucking");
   const valDucking = popup.querySelector("#ttsQuickDuckingVal");
   if (rngDucking && valDucking) {
     rngDucking.addEventListener("input", () => {
-      const val = parseInt(rngDucking.value, 10) || 0;
-      valDucking.textContent = val === 0 ? duckMute : (val === 100 ? duckNone : `${val}%`);
+      const rawV = parseInt(rngDucking.value, 10);
+      const val = Number.isFinite(rawV) ? Math.max(0, Math.min(25, rawV)) : 0;
+      valDucking.textContent = val === 0 ? duckMute : `${val}%`;
       const duckFactor = val / 100.0;
       if (window.transcriberSettings) {
         window.transcriberSettings.tts_ducking_level = duckFactor;
@@ -3253,13 +3254,14 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
     });
   }
 
-  // Wire Pause Ducking range input display and live idle ducking
+  // Wire Pause Ducking range input display and live idle ducking (0..25%)
   const rngPauseDucking = popup.querySelector("#ttsQuickPauseDucking");
   const valPauseDucking = popup.querySelector("#ttsQuickPauseDuckingVal");
   if (rngPauseDucking && valPauseDucking) {
     rngPauseDucking.addEventListener("input", () => {
-      const val = parseInt(rngPauseDucking.value, 10) || 0;
-      valPauseDucking.textContent = val === 0 ? duckMute : (val === 100 ? duckNone : `${val}%`);
+      const rawV = parseInt(rngPauseDucking.value, 10);
+      const val = Number.isFinite(rawV) ? Math.max(0, Math.min(25, rawV)) : 0;
+      valPauseDucking.textContent = val === 0 ? duckMute : `${val}%`;
       const pauseDuckFactor = val / 100.0;
       if (window.transcriberSettings) {
         window.transcriberSettings.tts_pause_ducking_level = pauseDuckFactor;
@@ -3343,7 +3345,8 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
       const sty = popup.querySelector("#ttsQuickStyle") ? popup.querySelector("#ttsQuickStyle").value : "radio";
       const voi = selVoice ? selVoice.value : "auto";
       const spd = 1.0;
-      const duckVal = rngDucking ? (Math.max(0, Math.min(100, parseFloat(rngDucking.value) || 20)) / 100.0) : 0.20;
+      const rawQuickTestDuck = rngDucking ? parseFloat(rngDucking.value) : NaN;
+      const duckVal = Number.isFinite(rawQuickTestDuck) ? (Math.max(0, Math.min(25, rawQuickTestDuck)) / 100.0) : 0.03;
       const solo = popup.querySelector("#ttsQuickSolo") ? popup.querySelector("#ttsQuickSolo").checked : true;
       const announce = popup.querySelector("#ttsQuickAnnounceCallsign") ? popup.querySelector("#ttsQuickAnnounceCallsign").checked : false;
       const actHid = (typeof window.getActiveHotspotId === "function") ? window.getActiveHotspotId() : "default";
@@ -3653,8 +3656,10 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
       const voi = rawQuickVoi || getRememberedTtsVoice(eng, chosenTargetLang) || curVoice || "auto";
       rememberTtsVoice(eng, chosenTargetLang, voi);
       const spd = 1.0;
-      const dVal = rngDucking ? (Math.max(0, Math.min(100, parseFloat(rngDucking.value) || 80)) / 100.0) : 0.80;
-      const pVal = rngPauseDucking ? (Math.max(0, Math.min(100, parseFloat(rngPauseDucking.value) || 100)) / 100.0) : 1.0;
+      const rawQuickD = rngDucking ? parseFloat(rngDucking.value) : NaN;
+      const dVal = Number.isFinite(rawQuickD) ? (Math.max(0, Math.min(25, rawQuickD)) / 100.0) : 0.03;
+      const rawQuickP = rngPauseDucking ? parseFloat(rngPauseDucking.value) : NaN;
+      const pVal = Number.isFinite(rawQuickP) ? (Math.max(0, Math.min(25, rawQuickP)) / 100.0) : 0.13;
       const solo = popup.querySelector("#ttsQuickSolo") ? popup.querySelector("#ttsQuickSolo").checked : true;
       const announce = popup.querySelector("#ttsQuickAnnounceCallsign") ? popup.querySelector("#ttsQuickAnnounceCallsign").checked : false;
       const skipShort = popup.querySelector("#ttsQuickSkipShortCallsign") ? popup.querySelector("#ttsQuickSkipShortCallsign").checked : true;
@@ -3755,19 +3760,24 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
           }
           const optDck = document.getElementById("optTtsDucking");
           if (optDck) {
-            optDck.value = String(Math.round(dVal * 100));
+            const dPct = Math.max(0, Math.min(25, Math.round(dVal * 100)));
+            optDck.value = String(dPct);
             const dValEl = document.getElementById("optTtsDuckingVal");
-            if (dValEl) dValEl.textContent = `${Math.round(dVal * 100)}%`;
+            if (dValEl) {
+              dValEl.textContent = (dPct === 0)
+                ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)")
+                : `${dPct}%`;
+            }
           }
           const optPauseDck = document.getElementById("optTtsPauseDucking");
           if (optPauseDck) {
-            const pPct = Math.round(pVal * 100);
+            const pPct = Math.max(0, Math.min(25, Math.round(pVal * 100)));
             optPauseDck.value = String(pPct);
             const pValEl = document.getElementById("optTtsPauseDuckingVal");
             if (pValEl) {
               pValEl.textContent = (pPct === 0)
-                ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (silence)") : "0% (silence)")
-                : (pPct === 100 ? (window.t ? window.t("transcriber.duck_none", {}, "100% (no ducking)") : "100% (no ducking)") : `${pPct}%`);
+                ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)")
+                : `${pPct}%`;
             }
           }
           const optMute = document.getElementById("optTtsMuteOthers");
@@ -4567,9 +4577,10 @@ class TtsAudioQueueManager {
     if (!player) return;
     const s = window.transcriberSettings || {};
     const rawPauseDuck = (s.tts_pause_ducking_level !== undefined && s.tts_pause_ducking_level !== null)
-      ? s.tts_pause_ducking_level
-      : 1.0;
-    const pauseDuckLevel = Math.max(0.0, Math.min(1.0, Number(rawPauseDuck)));
+      ? Number(s.tts_pause_ducking_level)
+      : 0.13;
+    const pauseDuckNorm = Number.isFinite(rawPauseDuck) ? (rawPauseDuck > 1.0 ? rawPauseDuck / 100.0 : rawPauseDuck) : 0.13;
+    const pauseDuckLevel = Math.max(0.0, Math.min(0.25, pauseDuckNorm));
     const soloMode = (s.tts_mute_others !== false);
 
     // 1. Gather all known hotspots across DOM, currentHotspots and player.channels
@@ -4638,9 +4649,9 @@ class TtsAudioQueueManager {
     const player = window.dmrAudioPlayer || window.audioPlayer;
     if (!player) return;
     try {
-      let rawVal = (duckLevel !== undefined && duckLevel !== null) ? Number(duckLevel) : 0.80;
-      let residualGain = (rawVal > 1.0) ? (rawVal / 100.0) : rawVal;
-      residualGain = Math.max(0.0, Math.min(1.0, residualGain));
+      let rawVal = (duckLevel !== undefined && duckLevel !== null) ? Number(duckLevel) : 0.03;
+      let residualGain = Number.isFinite(rawVal) ? ((rawVal > 1.0) ? (rawVal / 100.0) : rawVal) : 0.03;
+      residualGain = Math.max(0.0, Math.min(0.25, residualGain));
 
       player.setSlotDucking(hid, slot, (residualGain < 0.999), residualGain, 0.12);
       if (muteOthers && typeof player.setOtherChannelsDucking === "function") {
@@ -4648,9 +4659,10 @@ class TtsAudioQueueManager {
       } else {
         const s = window.transcriberSettings || {};
         const rawPauseDuck = (s.tts_pause_ducking_level !== undefined && s.tts_pause_ducking_level !== null)
-          ? s.tts_pause_ducking_level
-          : 1.0;
-        const pauseDuckLevel = Math.max(0.0, Math.min(1.0, Number(rawPauseDuck)));
+          ? Number(s.tts_pause_ducking_level)
+          : 0.13;
+        const pauseDuckNorm = Number.isFinite(rawPauseDuck) ? (rawPauseDuck > 1.0 ? rawPauseDuck / 100.0 : rawPauseDuck) : 0.13;
+        const pauseDuckLevel = Math.max(0.0, Math.min(0.25, pauseDuckNorm));
 
         const allHids = new Set();
         allHids.add("default");
@@ -4691,7 +4703,7 @@ class TtsAudioQueueManager {
     const s = window.transcriberSettings || {};
     const effectiveDuck = (newLevel !== undefined && newLevel !== null)
       ? newLevel
-      : ((s.tts_ducking_level !== undefined && s.tts_ducking_level !== null) ? s.tts_ducking_level : 0.80);
+      : ((s.tts_ducking_level !== undefined && s.tts_ducking_level !== null) ? s.tts_ducking_level : 0.03);
     const muteOthers = (s.tts_mute_others !== undefined) ? Boolean(s.tts_mute_others) : true;
     this.applyDucking(hid, slot, effectiveDuck, muteOthers);
   }
@@ -8610,7 +8622,8 @@ function initGeminiTtsFrame() {
     const style = optTtsStyle ? optTtsStyle.value : 'radio';
     const voice = (optTtsVoice && optTtsVoice.value && !optTtsVoice.value.startsWith('__download__')) ? optTtsVoice.value : (engine === 'groq' ? 'troy' : 'auto');
     const speed = 1.0;
-    const duckVal = optTtsDucking ? (Math.max(0, Math.min(100, parseFloat(optTtsDucking.value) || 20)) / 100.0) : 0.20;
+    const rawMainTestDuck = optTtsDucking ? parseFloat(optTtsDucking.value) : NaN;
+    const duckVal = Number.isFinite(rawMainTestDuck) ? (Math.max(0, Math.min(25, rawMainTestDuck)) / 100.0) : 0.03;
     const solo = optTtsMuteOthers ? optTtsMuteOthers.checked : true;
     const announce = optTtsAnnounceCallsign ? optTtsAnnounceCallsign.checked : false;
     const actHid = (typeof window.getActiveHotspotId === 'function') ? window.getActiveHotspotId() : 'default';
@@ -9051,8 +9064,9 @@ function initTranscriberSettings() {
   const duckValEl = document.getElementById("optTtsDuckingVal");
   if (optTtsDucking && duckValEl) {
     optTtsDucking.addEventListener("input", () => {
-      const val = parseInt(optTtsDucking.value, 10) || 0;
-      duckValEl.textContent = val === 0 ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : (val === 100 ? (window.t ? window.t("transcriber.duck_none", {}, "100% (без приглушения)") : "100% (без приглушения)") : `${val}%`);
+      const rawV = parseInt(optTtsDucking.value, 10);
+      const val = Number.isFinite(rawV) ? Math.max(0, Math.min(25, rawV)) : 0;
+      duckValEl.textContent = val === 0 ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : `${val}%`;
       const duckFactor = val / 100.0;
       if (window.transcriberSettings) {
         window.transcriberSettings.tts_ducking_level = duckFactor;
@@ -9066,8 +9080,9 @@ function initTranscriberSettings() {
   const pauseDuckValEl = document.getElementById("optTtsPauseDuckingVal");
   if (optTtsPauseDucking && pauseDuckValEl) {
     optTtsPauseDucking.addEventListener("input", () => {
-      const val = parseInt(optTtsPauseDucking.value, 10) || 0;
-      pauseDuckValEl.textContent = val === 0 ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : (val === 100 ? (window.t ? window.t("transcriber.duck_none", {}, "100% (без приглушения)") : "100% (без приглушения)") : `${val}%`);
+      const rawV = parseInt(optTtsPauseDucking.value, 10);
+      const val = Number.isFinite(rawV) ? Math.max(0, Math.min(25, rawV)) : 0;
+      pauseDuckValEl.textContent = val === 0 ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : `${val}%`;
       const pauseDuckFactor = val / 100.0;
       if (window.transcriberSettings) {
         window.transcriberSettings.tts_pause_ducking_level = pauseDuckFactor;
@@ -9253,19 +9268,23 @@ function initTranscriberSettings() {
         const optTtsStyle = document.getElementById('optTtsStyle');
         if (data.settings.tts_style && optTtsStyle) optTtsStyle.value = data.settings.tts_style;
         if (data.settings.tts_ducking_level !== undefined && optTtsDucking) {
-          let dVal = data.settings.tts_ducking_level;
-          const dPct = (dVal <= 1.0) ? Math.round(dVal * 100) : Math.round(dVal);
+          let dVal = Number(data.settings.tts_ducking_level);
+          const rawDPct = Number.isFinite(dVal) ? ((dVal <= 1.0) ? Math.round(dVal * 100) : Math.round(dVal)) : 3;
+          const dPct = Math.max(0, Math.min(25, rawDPct));
+          window.transcriberSettings.tts_ducking_level = dPct / 100.0;
           optTtsDucking.value = String(dPct);
           if (duckValEl) {
-            duckValEl.textContent = (dPct === 0) ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : (dPct === 100 ? (window.t ? window.t("transcriber.duck_none", {}, "100% (без приглушения)") : "100% (без приглушения)") : `${dPct}%`);
+            duckValEl.textContent = (dPct === 0) ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : `${dPct}%`;
           }
         }
         if (data.settings.tts_pause_ducking_level !== undefined && optTtsPauseDucking) {
-          let pVal = data.settings.tts_pause_ducking_level;
-          const pPct = (pVal <= 1.0) ? Math.round(pVal * 100) : Math.round(pVal);
+          let pVal = Number(data.settings.tts_pause_ducking_level);
+          const rawPPct = Number.isFinite(pVal) ? ((pVal <= 1.0) ? Math.round(pVal * 100) : Math.round(pVal)) : 13;
+          const pPct = Math.max(0, Math.min(25, rawPPct));
+          window.transcriberSettings.tts_pause_ducking_level = pPct / 100.0;
           optTtsPauseDucking.value = String(pPct);
           if (pauseDuckValEl) {
-            pauseDuckValEl.textContent = (pPct === 0) ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : (pPct === 100 ? (window.t ? window.t("transcriber.duck_none", {}, "100% (без приглушения)") : "100% (без приглушения)") : `${pPct}%`);
+            pauseDuckValEl.textContent = (pPct === 0) ? (window.t ? window.t("transcriber.duck_silence", {}, "0% (тишина)") : "0% (тишина)") : `${pPct}%`;
           }
         }
         if (data.settings.tts_mute_others !== undefined && optTtsMuteOthers) optTtsMuteOthers.checked = Boolean(data.settings.tts_mute_others);
@@ -9542,8 +9561,14 @@ function initTranscriberSettings() {
         tts_speed: 1.0,
         tts_auto_speed: (optTtsAutoSpeed ? optTtsAutoSpeed.checked : false),
         tts_auto_speed_max: optTtsAutoSpeedMax ? Math.max(1.10, Math.min(1.70, parseFloat(optTtsAutoSpeedMax.value) || 1.40)) : 1.40,
-        tts_ducking_level: optTtsDucking ? (Math.max(0, Math.min(100, parseFloat(optTtsDucking.value) || 80)) / 100.0) : 0.80,
-        tts_pause_ducking_level: optTtsPauseDucking ? (Math.max(0, Math.min(100, parseFloat(optTtsPauseDucking.value) || 100)) / 100.0) : 1.0,
+        tts_ducking_level: (() => {
+          const rawD = optTtsDucking ? parseFloat(optTtsDucking.value) : NaN;
+          return Number.isFinite(rawD) ? (Math.max(0, Math.min(25, rawD)) / 100.0) : 0.03;
+        })(),
+        tts_pause_ducking_level: (() => {
+          const rawP = optTtsPauseDucking ? parseFloat(optTtsPauseDucking.value) : NaN;
+          return Number.isFinite(rawP) ? (Math.max(0, Math.min(25, rawP)) / 100.0) : 0.13;
+        })(),
         tts_mute_others: optTtsMuteOthers ? optTtsMuteOthers.checked : true,
         tts_announce_callsign: (optTtsAnnounceCallsign ? optTtsAnnounceCallsign.checked : false),
         tts_skip_short_callsign: (optTtsSkipShortCallsign ? optTtsSkipShortCallsign.checked : true),

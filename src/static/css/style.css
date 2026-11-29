@@ -1,6 +1,6 @@
 :root,
 [data-theme="dark"] {
-  --app-border-radius: 5px;
+  --app-border-radius: 3px;
   --bg-primary: #04170c;
   --bg-card: #181b22;
   --bg-display: #080c0e;
@@ -71,6 +71,7 @@
 .bm-info-banner,
 .bm-ping-scale-badge,
 .bm-ping-mode-badge,
+.sys-metric-badge,
 .status-badge,
 .status-badge-item,
 .ts-audio-mode-badge,
@@ -2577,11 +2578,25 @@ select option:focus {
 
 .clock-vu-fill.vu-fill-ts1 {
   background-color: #00dbf7;
+  background-image: linear-gradient(
+    to right,
+    #00dbf7 0%,
+    #00dbf7 var(--vu-clip-stop, 100%),
+    #ff2a4b var(--vu-clip-stop, 100%),
+    #ff2a4b 100%
+  );
   box-shadow: none;
 }
 
 .clock-vu-fill.vu-fill-ts2 {
   background-color: #f98700;
+  background-image: linear-gradient(
+    to right,
+    #f98700 0%,
+    #f98700 var(--vu-clip-stop, 100%),
+    #ff2a4b var(--vu-clip-stop, 100%),
+    #ff2a4b 100%
+  );
   box-shadow: none;
 }
 
@@ -2600,8 +2615,8 @@ select option:focus {
 }
 
 .clock-vu-peak.vu-peak-overload {
-  background-color: #ff3860;
-  box-shadow: 0 0 4px #ff3860;
+  background-color: #ff2a4b;
+  box-shadow: 0 0 4px #ff2a4b;
 }
 
 /* Light mode for header clock VU meter */
@@ -2617,11 +2632,25 @@ select option:focus {
 
 [data-theme="light"] .clock-vu-fill.vu-fill-ts1 {
   background-color: #0284c7;
+  background-image: linear-gradient(
+    to right,
+    #0284c7 0%,
+    #0284c7 var(--vu-clip-stop, 100%),
+    #dc2626 var(--vu-clip-stop, 100%),
+    #dc2626 100%
+  );
   box-shadow: none;
 }
 
 [data-theme="light"] .clock-vu-fill.vu-fill-ts2 {
   background-color: #ea580c;
+  background-image: linear-gradient(
+    to right,
+    #ea580c 0%,
+    #ea580c var(--vu-clip-stop, 100%),
+    #dc2626 var(--vu-clip-stop, 100%),
+    #dc2626 100%
+  );
   box-shadow: none;
 }
 
@@ -26568,39 +26597,13 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
   transform: scale(0.95);
 }
 
-/* Left side: 2 vertical segmented bars (height 24px = panel 28px - 2px top - 2px bottom, 5px wide, 3px gap) */
 .header-cpu-btn .sys-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 24px;
-  flex-shrink: 0;
-  pointer-events: none;
+  display: none !important;
 }
 
-.header-cpu-btn .sys-bar {
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: center;
-  gap: 1px;
-  width: 5px;
-  height: 24px;
-  flex-shrink: 0;
-}
-
-/* 8 segments x 2px height + 7 gaps x 1px = 23px (crisp integer pixels inside 24px) */
-.header-cpu-btn .sys-seg {
-  display: block;
-  width: 5px;
-  height: 2px;
-  flex: 0 0 2px;
-  border-radius: 0.5px;
-  background: rgba(148, 163, 184, 0.16);
-  transition: background-color 0.2s ease;
-}
-
-/* Right side: 5-minute dual-line sparkline (remaining 62x24px) */
+/* Full-width 5-minute dual-line sparkline + left overlay badges (CPU:N% top, RAM:N% bottom) */
 .header-cpu-btn .sys-chart-wrap {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 1 1 0%;
@@ -26611,6 +26614,51 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
   border-radius: 2px;
   overflow: hidden;
   pointer-events: none;
+}
+
+.header-cpu-btn .sys-metrics-badges {
+  position: absolute;
+  left: 2px;
+  top: 0;
+  bottom: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  align-items: flex-start;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.header-cpu-btn .sys-metric-badge {
+  display: inline-block;
+  font-size: 0.52rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  line-height: 1;
+  padding: 1px 3px;
+  border-radius: 0 !important;
+  background: rgba(15, 17, 21, 0.58);
+  border: 1px solid rgba(153, 204, 0, 0.45);
+  color: #99cc00;
+  white-space: nowrap;
+  user-select: none;
+  opacity: 0.88;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.header-cpu-btn:hover .sys-metric-badge {
+  opacity: 1;
+}
+
+.header-cpu-btn .sys-metric-badge.sys-badge-cpu {
+  color: #99cc00;
+  border-color: rgba(153, 204, 0, 0.45);
+}
+
+.header-cpu-btn .sys-metric-badge.sys-badge-ram {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
 }
 
 .header-cpu-btn .sys-sparkline {
@@ -26675,11 +26723,12 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
   background: #ffffff;
   border-color: rgba(15, 23, 42, 0.36);
 }
-[data-theme="light"] .header-cpu-btn .sys-seg {
-  background: rgba(15, 23, 42, 0.12);
-}
 [data-theme="light"] .header-cpu-btn .sys-chart-wrap {
   background: rgba(15, 23, 42, 0.08);
+}
+[data-theme="light"] .header-cpu-btn .sys-metric-badge {
+  background: rgba(241, 245, 249, 0.88);
+  opacity: 0.95;
 }
 [data-theme="light"] .header-cpu-btn.cpu-low {
   border-color: rgba(15, 23, 42, 0.24);
@@ -26694,12 +26743,14 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
 }
 
 html.hide-server-load-indicator .header-cpu-btn,
-body.hide-server-load-indicator .header-cpu-btn {
+body.hide-server-load-indicator .header-cpu-btn,
+.radio-container.hide-hs-server-load .header-cpu-btn {
   display: none !important;
 }
 
 html.hide-server-load-indicator .radio-container .header-brand-row > .brand-title,
-body.hide-server-load-indicator .radio-container .header-brand-row > .brand-title {
+body.hide-server-load-indicator .radio-container .header-brand-row > .brand-title,
+.radio-container.hide-hs-server-load .header-brand-row > .brand-title {
   flex: 1 1 auto;
 }
 
@@ -43795,12 +43846,17 @@ select.pxi-select-native-hidden {
 .radio-container.card-net-dstar .ysf-dgid-bar,
 .radio-container.card-net-dstar .control-pair-btn.ambe-pair,
 .radio-container.card-net-dstar .control-pair-btn.dsd-pair,
-.radio-container.card-net-dstar .btn-srch-tg-id,
+.radio-container.card-net-dstar .btn-srch-tg-id:not(.btn-dstar-triple),
+.radio-container.card-net-dstar .btn-m17-triple,
+.radio-container.card-net-dstar .btn-svx-triple,
 .radio-container.card-net-dstar .btn-solo-slot,
 .radio-container.card-net-dstar .btn-asl-nodes-dir,
 .radio-container.card-net-dstar .btn-ysf-rooms-dir,
 .radio-container.card-net-dstar .dmr-id-display,
-.radio-container.card-net-dstar .slot-badge {
+.radio-container.card-net-dstar .slot-badge,
+.radio-container.card-net-dstar .status-badge-item.ts-audio-mode-btn,
+.radio-container.card-net-dstar .ptt-slot-ts1,
+.radio-container.card-net-dstar .ptt-slot-ts2 {
   display: none !important;
 }
 
@@ -43938,17 +43994,225 @@ select.pxi-select-native-hidden {
   margin-top: 6px;
   padding: 7px 8px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.36);
   font-size: 0.72rem;
   max-height: 220px;
   overflow-y: auto;
+  color: #e2e8f0;
 }
 
 [data-theme="light"] .dstar-dash-drawer {
-  background: rgba(240, 249, 255, 0.92);
-  border-color: rgba(2, 132, 199, 0.3);
+  background: rgba(240, 249, 255, 0.94);
+  border-color: rgba(2, 132, 199, 0.34);
   color: #1f2937;
+}
+
+.dstar-dash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.dstar-dash-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dstar-dash-ref {
+  font-weight: 800;
+  color: #7dd3fc;
+}
+
+[data-theme="light"] .dstar-dash-ref { color: #0369a1; }
+
+.dstar-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.dstar-dash-stat {
+  opacity: 0.9;
+  font-size: 0.68rem;
+}
+
+.dstar-dash-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dstar-dash-actions button,
+.dstar-dash-ext-link {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.68rem;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+
+.dstar-dash-actions button:hover,
+.dstar-dash-ext-link:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+[data-theme="light"] .dstar-dash-actions button,
+[data-theme="light"] .dstar-dash-ext-link {
+  background: #ffffff;
+  border-color: rgba(2, 132, 199, 0.3);
+  color: #0369a1;
+}
+
+.dstar-dash-lh-title {
+  font-weight: 700;
+  font-size: 0.66rem;
+  opacity: 0.82;
+  margin-bottom: 3px;
+}
+
+.dstar-dash-lh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.67rem;
+  padding: 2px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.dstar-dash-lh-cs {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  color: #bae6fd;
+}
+
+[data-theme="light"] .dstar-dash-lh-cs { color: #0369a1; }
+
+.dstar-dash-lh-txt {
+  opacity: 0.85;
+  font-style: italic;
+}
+
+.dstar-dash-lh-tm {
+  opacity: 0.72;
+  margin-left: auto;
+}
+
+.dstar-dash-empty {
+  opacity: 0.7;
+  font-size: 0.68rem;
+  padding: 2px 0;
+}
+
+/* D-STAR Modules Grid Popover */
+.dstar-modules-popover {
+  position: fixed;
+  z-index: 10110;
+  width: min(300px, calc(100vw - 20px));
+  padding: 10px;
+  border-radius: 10px;
+  background: #161b22;
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  color: #f0f6fc;
+}
+
+[data-theme="light"] .dstar-modules-popover {
+  background: #ffffff;
+  border-color: rgba(2, 132, 199, 0.42);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  color: #111827;
+}
+
+.dstar-modules-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.dstar-modules-popover-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+[data-theme="light"] .dstar-modules-popover-title { color: #0369a1; }
+
+.dstar-modules-popover-close {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.78rem;
+  padding: 1px 6px;
+}
+
+.dstar-modules-popover-close:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: #f87171;
+}
+
+.dstar-modules-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.btn-dstar-mod-pick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 700;
+  transition: all 0.14s ease;
+}
+
+.btn-dstar-mod-pick:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+}
+
+[data-theme="light"] .btn-dstar-mod-pick {
+  border-color: rgba(15, 23, 42, 0.14);
+  background: #f8fafc;
+}
+
+.btn-dstar-mod-pick.is-active {
+  background: rgba(2, 132, 199, 0.38);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+[data-theme="light"] .btn-dstar-mod-pick.is-active {
+  background: #0284c7;
+  border-color: #0369a1;
+  color: #ffffff;
 }
 
 /* D-STAR Control Bar */
@@ -43968,6 +44232,19 @@ select.pxi-select-native-hidden {
 .dstar-control-bar button {
   padding: 3px 8px;
   font-size: 0.74rem;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #bae6fd;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.dstar-control-bar button:hover {
+  border-color: #38bdf8;
+  background: rgba(2, 132, 199, 0.28);
+  color: #ffffff;
 }
 
 [data-theme="light"] .radio-container.card-net-dstar .dstar-control-bar,
@@ -43980,6 +44257,11 @@ select.pxi-select-native-hidden {
   background: #ffffff;
   color: #0369a1;
   border-color: rgba(2, 132, 199, 0.38);
+}
+
+[data-theme="light"] .dstar-control-bar button:hover {
+  background: rgba(2, 132, 199, 0.14);
+  color: #075985;
 }
 
 /* D-STAR Reflector Catalog */
@@ -44319,12 +44601,17 @@ select.pxi-select-native-hidden {
 .radio-container.card-net-svx .ysf-dgid-bar,
 .radio-container.card-net-svx .control-pair-btn.ambe-pair,
 .radio-container.card-net-svx .control-pair-btn.dsd-pair,
-.radio-container.card-net-svx .btn-srch-tg-id,
+.radio-container.card-net-svx .btn-srch-tg-id:not(.btn-svx-triple),
+.radio-container.card-net-svx .btn-m17-triple,
+.radio-container.card-net-svx .btn-dstar-triple,
 .radio-container.card-net-svx .btn-solo-slot,
 .radio-container.card-net-svx .btn-asl-nodes-dir,
 .radio-container.card-net-svx .btn-ysf-rooms-dir,
 .radio-container.card-net-svx .dmr-id-display,
-.radio-container.card-net-svx .slot-badge {
+.radio-container.card-net-svx .slot-badge,
+.radio-container.card-net-svx .status-badge-item.ts-audio-mode-btn,
+.radio-container.card-net-svx .ptt-slot-ts1,
+.radio-container.card-net-svx .ptt-slot-ts2 {
   display: none !important;
 }
 
@@ -44451,22 +44738,315 @@ select.pxi-select-native-hidden {
   border: 1px solid #059669 !important;
 }
 
+.btn-svx-triple .svx-seg-zero.is-tg0-active {
+  background: rgba(251, 191, 36, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.65);
+  border-radius: 3px;
+}
+
 /* SVXReflector Live Dashboard Drawer */
 .svx-dash-drawer {
   margin-top: 6px;
   padding: 7px 8px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(16, 185, 129, 0.34);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(16, 185, 129, 0.36);
   font-size: 0.72rem;
   max-height: 220px;
   overflow-y: auto;
+  color: #e2e8f0;
 }
 
 [data-theme="light"] .svx-dash-drawer {
-  background: rgba(236, 253, 245, 0.92);
-  border-color: rgba(5, 150, 105, 0.3);
+  background: rgba(236, 253, 245, 0.94);
+  border-color: rgba(5, 150, 105, 0.34);
   color: #1f2937;
+}
+
+.svx-dash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.svx-dash-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.svx-dash-host {
+  font-weight: 800;
+  color: #6ee7b7;
+}
+
+[data-theme="light"] .svx-dash-host { color: #047857; }
+
+.svx-engine-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.svx-dash-stat {
+  opacity: 0.9;
+  font-size: 0.68rem;
+}
+
+.svx-dash-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.svx-dash-actions button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 0.68rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.svx-dash-actions button:hover {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+[data-theme="light"] .svx-dash-actions button {
+  background: #ffffff;
+  border-color: rgba(5, 150, 105, 0.3);
+  color: #047857;
+}
+
+.svx-dash-talker-box {
+  margin-bottom: 6px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.svx-dash-talker-active {
+  color: #4ade80;
+  font-weight: 700;
+}
+
+.svx-dash-talker-idle {
+  opacity: 0.85;
+  font-size: 0.69rem;
+}
+
+.svx-dash-section-title {
+  font-weight: 700;
+  font-size: 0.66rem;
+  opacity: 0.82;
+  margin: 4px 0 3px;
+}
+
+.svx-dash-mon-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+
+.svx-dash-mon-chip {
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  background: rgba(15, 23, 42, 0.65);
+  color: #a7f3d0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.svx-dash-mon-chip:hover {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+.svx-dash-mon-chip.is-active {
+  background: rgba(5, 150, 105, 0.38);
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+[data-theme="light"] .svx-dash-mon-chip {
+  background: #ffffff;
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.35);
+}
+
+[data-theme="light"] .svx-dash-mon-chip.is-active {
+  background: #059669;
+  color: #ffffff;
+}
+
+.svx-dash-nodes-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+
+.svx-dash-node {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.67rem;
+}
+
+.svx-dash-lh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.67rem;
+  padding: 2px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.svx-dash-lh-cs {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  color: #6ee7b7;
+}
+
+[data-theme="light"] .svx-dash-lh-cs { color: #047857; }
+
+.svx-dash-lh-tg {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+  font-size: 0.64rem;
+}
+
+.svx-dash-lh-tm {
+  opacity: 0.72;
+  margin-left: auto;
+}
+
+.svx-dash-empty,
+.svx-dash-muted {
+  opacity: 0.7;
+  font-size: 0.68rem;
+}
+
+/* SVXReflector Monitor TG Popover */
+.svx-monitor-popover {
+  position: fixed;
+  z-index: 10110;
+  width: min(300px, calc(100vw - 20px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #161b22;
+  border: 1px solid rgba(16, 185, 129, 0.48);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+  color: #f0f6fc;
+}
+
+[data-theme="light"] .svx-monitor-popover {
+  background: #ffffff;
+  border-color: rgba(5, 150, 105, 0.42);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  color: #111827;
+}
+
+.svx-monitor-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.svx-monitor-popover-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #6ee7b7;
+}
+
+[data-theme="light"] .svx-monitor-popover-title { color: #047857; }
+
+.svx-monitor-popover-close {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.78rem;
+  padding: 1px 6px;
+}
+
+.svx-monitor-popover-close:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: #f87171;
+}
+
+.svx-monitor-tgs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.svx-mon-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #d1fae5;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+[data-theme="light"] .svx-mon-chip {
+  background: #ecfdf5;
+  border-color: rgba(5, 150, 105, 0.38);
+  color: #065f46;
+}
+
+.svx-mon-chip .btn-del-mon {
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
+  border-radius: 3px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.68rem;
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.svx-mon-chip .btn-del-mon:hover {
+  background: rgba(239, 68, 68, 0.35);
+  color: #ffffff;
+}
+
+.svx-mon-empty {
+  font-size: 0.74rem;
+  opacity: 0.72;
 }
 
 /* SVXReflector Control Bar */
@@ -44486,6 +45066,19 @@ select.pxi-select-native-hidden {
 .svx-control-bar button {
   padding: 3px 8px;
   font-size: 0.74rem;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #a7f3d0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.svx-control-bar button:hover {
+  border-color: #34d399;
+  background: rgba(5, 150, 105, 0.28);
+  color: #ffffff;
 }
 
 [data-theme="light"] .radio-container.card-net-svx .svx-control-bar,
@@ -44498,6 +45091,11 @@ select.pxi-select-native-hidden {
   background: #ffffff;
   color: #047857;
   border-color: rgba(5, 150, 105, 0.38);
+}
+
+[data-theme="light"] .svx-control-bar button:hover {
+  background: rgba(5, 150, 105, 0.14);
+  color: #064e3b;
 }
 
 /* SVXReflector Directory */
@@ -45152,6 +45750,918 @@ select.pxi-select-native-hidden {
 [data-theme="light"] .btn-log-collapse-limit:hover {
   background: rgba(15, 23, 42, 0.1);
   border-color: rgba(15, 23, 42, 0.28);
+}
+
+/* ==========================================================================
+   COMPACT PURE-CSS CONTROLS WITH COLOR INDICATION & DUAL-BRANCH SPACING
+   (PC Desktop Branch vs Smartphone Touch Branch — v2.9.843 #PD_043)
+   ========================================================================== */
+
+:root,
+[data-theme="dark"] {
+  --ui-active-color: #0066ff;
+  --ui-active-color-glow: rgba(0, 102, 255, 0.42);
+  --slider-color-left: var(--ui-active-color, #0066ff);
+  --slider-color-right: #14181e;
+  --slider-border: #2f3845;
+  --slider-border-hover: #4b5a6e;
+  --slider-thumb-bg: #eef2f6;
+  --slider-thumb-hover-bg: #ffffff;
+  --slider-thumb-edge: rgba(0, 0, 0, 0.45);
+  --slider-thumb-notch: #1b222c;
+  --slider-thumb-notch-active: var(--ui-active-color, #0066ff);
+  --ctrl-chk-bg: #131922;
+  --ctrl-chk-border: #3d4856;
+  --ctrl-chk-checked-bg: linear-gradient(135deg, #00d4ff 0%, #1f6feb 100%);
+  --ctrl-chk-checked-border: #38bdf8;
+  --ctrl-input-bg: #161b22;
+  --ctrl-input-border: #30363d;
+  --ctrl-input-focus: #00e5ff;
+}
+
+[data-theme="light"],
+.theme-light {
+  --ui-active-color: #0066ff;
+  --ui-active-color-glow: rgba(0, 102, 255, 0.36);
+  --slider-color-left: var(--ui-active-color, #0066ff);
+  --slider-color-right: #d4dce4;
+  --slider-border: #a6b2c0;
+  --slider-border-hover: #64748b;
+  --slider-thumb-bg: #1e293b;
+  --slider-thumb-hover-bg: #0f172a;
+  --slider-thumb-edge: rgba(255, 255, 255, 0.45);
+  --slider-thumb-notch: #f1f5f9;
+  --slider-thumb-notch-active: var(--ui-active-color, #0066ff);
+  --ctrl-chk-bg: #ffffff;
+  --ctrl-chk-border: #94a3b8;
+  --ctrl-chk-checked-bg: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  --ctrl-chk-checked-border: #0284c7;
+  --ctrl-input-bg: #ffffff;
+  --ctrl-input-border: #cbd5e1;
+  --ctrl-input-focus: #0284c7;
+}
+
+/* Hide legacy empty checkmark spans next to native checkboxes */
+.custom-checkbox-checkmark,
+.checkbox-container .checkmark {
+  display: none !important;
+}
+
+/* 1. Custom Rectangular Horizontal Range Sliders (v2.9.847 #PD_047)
+   - Horizontal rectangle obeying --app-border-radius
+   - Two programmatic colors: --slider-color-left (grass green) & --slider-color-right (near-black dark / light-gray light)
+   - Vertically inscribed rectangular thumb (width = 1/12 of slider via --range-thumb-w) with 3-4px centered notch */
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider) {
+  --range-fill-pos: calc(var(--range-thumb-w, 16px) / 2 + var(--range-ratio, 0.5) * (100% - var(--range-thumb-w, 16px)));
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  box-sizing: border-box !important;
+  width: 100%;
+  height: var(--ctrl-range-h, 15px) !important;
+  margin: 2px 0 !important;
+  padding: 0 !important;
+  border-radius: var(--app-border-radius, 0px) !important;
+  border: 1px solid var(--slider-border) !important;
+  background: linear-gradient(
+    90deg,
+    var(--slider-color-left) 0%,
+    var(--slider-color-left) var(--range-fill-pos),
+    var(--slider-color-right) var(--range-fill-pos),
+    var(--slider-color-right) 100%
+  ) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3) !important;
+  overflow: hidden !important;
+  outline: none !important;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider):hover,
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider):focus-visible {
+  border-color: var(--slider-border-hover) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px var(--slider-border-hover) !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider):disabled {
+  opacity: 0.48 !important;
+  cursor: not-allowed !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-webkit-slider-runnable-track {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  height: 100% !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-moz-range-track {
+  height: 100% !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-moz-range-progress {
+  height: 100% !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  box-sizing: border-box !important;
+  width: var(--range-thumb-w, 16px) !important;
+  height: calc(var(--ctrl-range-h, 15px) - 2px) !important;
+  margin: 0 !important;
+  border-radius: max(0px, calc(var(--app-border-radius, 0px) - 1px)) !important;
+  border: none !important;
+  background-color: var(--slider-thumb-bg) !important;
+  background-image: linear-gradient(var(--slider-thumb-notch), var(--slider-thumb-notch)) !important;
+  background-repeat: no-repeat !important;
+  background-position: center center !important;
+  background-size: var(--ctrl-range-notch-w, 3px) var(--ctrl-range-notch-h, 56%) !important;
+  box-shadow: 0 0 0 1px var(--slider-thumb-edge), 0 1px 3px rgba(0, 0, 0, 0.35) !important;
+  cursor: pointer;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-webkit-slider-thumb:hover {
+  background-color: var(--slider-thumb-hover-bg) !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider):active::-webkit-slider-thumb {
+  background-color: var(--slider-thumb-hover-bg) !important;
+  background-image: linear-gradient(var(--slider-thumb-notch-active), var(--slider-thumb-notch-active)) !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-moz-range-thumb {
+  box-sizing: border-box !important;
+  width: var(--range-thumb-w, 16px) !important;
+  height: calc(var(--ctrl-range-h, 15px) - 2px) !important;
+  border-radius: max(0px, calc(var(--app-border-radius, 0px) - 1px)) !important;
+  border: none !important;
+  background-color: var(--slider-thumb-bg) !important;
+  background-image: linear-gradient(var(--slider-thumb-notch), var(--slider-thumb-notch)) !important;
+  background-repeat: no-repeat !important;
+  background-position: center center !important;
+  background-size: var(--ctrl-range-notch-w, 3px) var(--ctrl-range-notch-h, 56%) !important;
+  box-shadow: 0 0 0 1px var(--slider-thumb-edge), 0 1px 3px rgba(0, 0, 0, 0.35) !important;
+  cursor: pointer;
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider)::-moz-range-thumb:hover {
+  background-color: var(--slider-thumb-hover-bg) !important;
+}
+
+input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider):active::-moz-range-thumb {
+  background-color: var(--slider-thumb-hover-bg) !important;
+  background-image: linear-gradient(var(--slider-thumb-notch-active), var(--slider-thumb-notch-active)) !important;
+}
+
+/* Vertical EQ Sliders (10-band RX & 3-band TX): Boost (Cyan) / Cut (Amber) / Flat (Muted) Color Indication */
+.eq10-band-col[data-eq-state="boost"] .eq10-val-lbl,
+.tx-eq-strip[data-eq-state="boost"] .tx-eq-val-badge {
+  color: #00e5ff !important;
+  text-shadow: 0 0 6px rgba(0, 229, 255, 0.35);
+}
+
+.eq10-band-col[data-eq-state="cut"] .eq10-val-lbl,
+.tx-eq-strip[data-eq-state="cut"] .tx-eq-val-badge {
+  color: #ffb800 !important;
+  text-shadow: 0 0 6px rgba(255, 184, 0, 0.3);
+}
+
+.eq10-band-col[data-eq-state="flat"] .eq10-val-lbl,
+.tx-eq-strip[data-eq-state="flat"] .tx-eq-val-badge {
+  color: var(--text-muted, #8b949e) !important;
+  text-shadow: none;
+}
+
+.eq10-slider[data-eq-state="boost"],
+.tx-eq-v-slider[data-eq-state="boost"] {
+  accent-color: #00e5ff !important;
+}
+
+.eq10-slider[data-eq-state="cut"],
+.tx-eq-v-slider[data-eq-state="cut"] {
+  accent-color: #f59e0b !important;
+}
+
+.eq10-slider[data-eq-state="flat"],
+.tx-eq-v-slider[data-eq-state="flat"] {
+  accent-color: #64748b !important;
+}
+
+/* 2. Checkboxes: Uiverse SharpTH/tricky-yak-97 (3D Flip Checkbox with White SVG Checkmark & --ui-active-color) */
+/* :where(...) keeps specificity low so semantic alert checkboxes (#notifyOffline/#notifyHang) cleanly override */
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)) {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  box-sizing: border-box !important;
+  width: var(--ctrl-chk-size, 16px) !important;
+  height: var(--ctrl-chk-size, 16px) !important;
+  min-width: var(--ctrl-chk-size, 16px) !important;
+  min-height: var(--ctrl-chk-size, 16px) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 2px solid #48515e !important;
+  border-radius: 4px !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  display: inline-block !important;
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+  position: relative;
+  overflow: visible;
+  transform: translate3d(0, 0, 0);
+  transition: border-color 0.3s ease;
+}
+
+[data-theme="light"] input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)),
+.theme-light input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)) {
+  background: transparent !important;
+  border: 2px solid #d0d7de !important;
+}
+
+/* Front face (unchecked) */
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox))::before {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background-color: #1b222c;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  transform: perspective(48px) rotateY(0deg);
+  pointer-events: none;
+  transition: transform 0.4s ease, background-color 0.25s ease;
+}
+
+[data-theme="light"] input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox))::before,
+.theme-light input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox))::before {
+  background-color: #ffffff;
+}
+
+/* Back face (checked — active color + verbatim SharpTH/tricky-yak-97 SVG checkmark) */
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox))::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background-color: var(--ui-active-color, #0066ff) !important;
+  box-shadow: 0 0 0 1px var(--ui-active-color, #0066ff);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 14'%3E%3Cpath d='M2 8.5L6 12.5L14 1.5' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: center center !important;
+  background-size: 72% auto !important;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  transform: perspective(48px) rotateY(-180deg);
+  pointer-events: none;
+  transition: transform 0.4s ease, background-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)):hover {
+  border-color: var(--ui-active-color, #0066ff) !important;
+}
+
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)):checked {
+  background: transparent !important;
+  border-color: var(--ui-active-color, #0066ff) !important;
+  box-shadow: none !important;
+}
+
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)):checked::before {
+  transform: perspective(48px) rotateY(180deg);
+}
+
+input[type="checkbox"]:where(:not(.rec-toggle-checkbox):not(.hs-alive-toggle):not(#alertsEnabled):not(.direct-call-solo-checkbox)):checked::after {
+  transform: perspective(48px) rotateY(0deg);
+}
+
+/* Semantic Red & Amber Checkbox Variants (tricky-yak-97 3D flip geometry with alert color coding) */
+#notifyOffline:hover,
+#notifyOom:hover,
+#silenceAllowCritical:hover,
+#optDisableUpdateNotifications:hover,
+.apikey-cb-paid:hover,
+#notifyOffline:checked,
+#notifyOom:checked,
+#silenceAllowCritical:checked,
+#optDisableUpdateNotifications:checked,
+.apikey-cb-paid:checked {
+  border-color: #f85149 !important;
+}
+
+#notifyOffline:checked::after,
+#notifyOom:checked::after,
+#silenceAllowCritical:checked::after,
+#optDisableUpdateNotifications:checked::after,
+.apikey-cb-paid:checked::after {
+  background-color: #f85149 !important;
+  box-shadow: 0 0 0 1px #f85149 !important;
+}
+
+[data-theme="light"] #notifyOffline:hover,
+[data-theme="light"] #notifyOom:hover,
+[data-theme="light"] #silenceAllowCritical:hover,
+[data-theme="light"] #optDisableUpdateNotifications:hover,
+[data-theme="light"] .apikey-cb-paid:hover,
+[data-theme="light"] #notifyOffline:checked,
+[data-theme="light"] #notifyOom:checked,
+[data-theme="light"] #silenceAllowCritical:checked,
+[data-theme="light"] #optDisableUpdateNotifications:checked,
+[data-theme="light"] .apikey-cb-paid:checked {
+  border-color: #cf222e !important;
+}
+
+[data-theme="light"] #notifyOffline:checked::after,
+[data-theme="light"] #notifyOom:checked::after,
+[data-theme="light"] #silenceAllowCritical:checked::after,
+[data-theme="light"] #optDisableUpdateNotifications:checked::after,
+[data-theme="light"] .apikey-cb-paid:checked::after {
+  background-color: #cf222e !important;
+  box-shadow: 0 0 0 1px #cf222e !important;
+}
+
+#notifyHang:hover,
+#notifyCmemHigh:hover,
+#notifyLeak:hover,
+#adminDemoEnabled:hover,
+#notifyHang:checked,
+#notifyCmemHigh:checked,
+#notifyLeak:checked,
+#adminDemoEnabled:checked {
+  border-color: #f59e0b !important;
+}
+
+#notifyHang:checked::after,
+#notifyCmemHigh:checked::after,
+#notifyLeak:checked::after,
+#adminDemoEnabled:checked::after {
+  background-color: #f59e0b !important;
+  box-shadow: 0 0 0 1px #f59e0b !important;
+}
+
+[data-theme="light"] #notifyHang:hover,
+[data-theme="light"] #notifyCmemHigh:hover,
+[data-theme="light"] #notifyLeak:hover,
+[data-theme="light"] #adminDemoEnabled:hover,
+[data-theme="light"] #notifyHang:checked,
+[data-theme="light"] #notifyCmemHigh:checked,
+[data-theme="light"] #notifyLeak:checked,
+[data-theme="light"] #adminDemoEnabled:checked {
+  border-color: #d97706 !important;
+}
+
+[data-theme="light"] #notifyHang:checked::after,
+[data-theme="light"] #notifyCmemHigh:checked::after,
+[data-theme="light"] #notifyLeak:checked::after,
+[data-theme="light"] #adminDemoEnabled:checked::after {
+  background-color: #d97706 !important;
+  box-shadow: 0 0 0 1px #d97706 !important;
+}
+
+/* 3. Toggle Switches: Uiverse vinodjangid07/moody-rabbit-65 (Hollow Ring -> Solid White on --ui-active-color Track) */
+input[type="checkbox"].rec-toggle-checkbox,
+input[type="checkbox"].hs-alive-toggle,
+input[type="checkbox"]#alertsEnabled,
+input[type="checkbox"].direct-call-solo-checkbox {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: var(--ctrl-switch-w, 30px) !important;
+  height: var(--ctrl-switch-h, 18px) !important;
+  min-width: var(--ctrl-switch-w, 30px) !important;
+  min-height: var(--ctrl-switch-h, 18px) !important;
+  margin: 0 !important;
+  border-radius: 999px !important;
+  background: rgb(82, 82, 82) !important;
+  border: none !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.32) !important;
+  position: relative !important;
+  display: inline-block !important;
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+[data-theme="light"] input[type="checkbox"].rec-toggle-checkbox,
+[data-theme="light"] input[type="checkbox"].hs-alive-toggle,
+[data-theme="light"] input[type="checkbox"]#alertsEnabled,
+[data-theme="light"] input[type="checkbox"].direct-call-solo-checkbox {
+  background: #94a3b8 !important;
+}
+
+input[type="checkbox"].rec-toggle-checkbox::after,
+input[type="checkbox"].hs-alive-toggle::after,
+input[type="checkbox"]#alertsEnabled::after,
+input[type="checkbox"].direct-call-solo-checkbox::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(var(--ctrl-switch-h, 18px) - 6px);
+  height: calc(var(--ctrl-switch-h, 18px) - 6px);
+  box-sizing: border-box;
+  border-radius: 50%;
+  background-color: transparent;
+  border: var(--ctrl-switch-ring, 3px) solid #ffffff;
+  box-shadow: 3px 1px 5px rgba(8, 8, 8, 0.28);
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+input[type="checkbox"].rec-toggle-checkbox:checked,
+input[type="checkbox"].hs-alive-toggle:checked,
+input[type="checkbox"]#alertsEnabled:checked,
+input[type="checkbox"].direct-call-solo-checkbox:checked {
+  background: var(--ui-active-color, #0066ff) !important;
+  box-shadow: 0 0 8px var(--ui-active-color-glow, rgba(0, 102, 255, 0.42)) !important;
+}
+
+input[type="checkbox"].rec-toggle-checkbox:checked::after,
+input[type="checkbox"].hs-alive-toggle:checked::after,
+input[type="checkbox"]#alertsEnabled:checked::after,
+input[type="checkbox"].direct-call-solo-checkbox:checked::after {
+  transform: translateX(calc(var(--ctrl-switch-w, 30px) - var(--ctrl-switch-h, 18px)));
+  background-color: #ffffff;
+}
+
+/* 4. Pure-CSS Compact Radio Buttons (excluding hidden tile radios) */
+input[type="radio"]:not([name="optBgType"]):not([name="contactNodeType"]) {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: var(--ctrl-chk-size, 14px) !important;
+  height: var(--ctrl-chk-size, 14px) !important;
+  min-width: var(--ctrl-chk-size, 14px) !important;
+  min-height: var(--ctrl-chk-size, 14px) !important;
+  border-radius: 50% !important;
+  background: var(--ctrl-chk-bg) !important;
+  border: 1.5px solid var(--ctrl-chk-border) !important;
+  display: inline-grid !important;
+  place-content: center !important;
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin: 0 !important;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+input[type="radio"]:not([name="optBgType"]):not([name="contactNodeType"])::after {
+  content: "";
+  width: calc(var(--ctrl-chk-size, 14px) * 0.46);
+  height: calc(var(--ctrl-chk-size, 14px) * 0.46);
+  border-radius: 50%;
+  background: var(--ctrl-thumb-ring);
+  transform: scale(0);
+  transition: transform 0.12s ease;
+}
+
+input[type="radio"]:not([name="optBgType"]):not([name="contactNodeType"]):checked {
+  border-color: var(--ctrl-thumb-ring) !important;
+  box-shadow: 0 0 7px rgba(0, 229, 255, 0.4) !important;
+}
+
+input[type="radio"]:not([name="optBgType"]):not([name="contactNodeType"]):checked::after {
+  transform: scale(1);
+}
+
+/* 5. Compact Inputs & Selects with Left Focus Color Bar Indication */
+.modal-content .form-input,
+.modal-content .input-field,
+.modal-content .form-select,
+.modal-content .rec-text-input,
+.modal-content .rec-number-input,
+.modal-content .bm-tg-input {
+  height: var(--ctrl-input-h, 27px) !important;
+  min-height: var(--ctrl-input-h, 27px) !important;
+  padding: var(--ctrl-input-pad, 2px 8px) !important;
+  font-size: var(--ctrl-input-fs, 0.79rem) !important;
+  line-height: 1.25 !important;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.modal-content .form-input:focus,
+.modal-content .input-field:focus,
+.modal-content .form-select:focus,
+.modal-content .rec-text-input:focus,
+.modal-content .rec-number-input:focus,
+.modal-content .bm-tg-input:focus {
+  border-color: var(--ctrl-input-focus) !important;
+  box-shadow: inset 2.5px 0 0 var(--ctrl-input-focus), 0 0 0 2px rgba(0, 229, 255, 0.18) !important;
+  outline: none !important;
+}
+
+.modal-content .pxi-select-trigger:not(.pxi-select-mini) {
+  min-height: var(--ctrl-input-h, 27px) !important;
+  height: var(--ctrl-input-h, 27px) !important;
+  padding: var(--ctrl-input-pad, 2px 8px) !important;
+  font-size: var(--ctrl-input-fs, 0.79rem) !important;
+}
+
+.pxi-select-menu {
+  padding: 3px !important;
+}
+
+.pxi-select-option {
+  padding: 4px 8px !important;
+  font-size: 0.78rem !important;
+  min-height: 25px !important;
+}
+
+/* ==========================================================================
+   BRANCH 1: PC DESKTOP SCREEN (@media (min-width: 769px) and (pointer: fine))
+   High-density precision layout, minimal frame/window gaps
+   ========================================================================== */
+@media (min-width: 769px) and (pointer: fine) {
+  :root {
+    --ctrl-range-h: 15px;
+    --ctrl-range-notch-w: 3px;
+    --ctrl-range-notch-h: 56%;
+    --ctrl-chk-size: 16px;
+    --ctrl-chk-radius: 5px;
+    --ctrl-switch-w: 30px;
+    --ctrl-switch-h: 18px;
+    --ctrl-switch-ring: 3px;
+    --ctrl-input-h: 27px;
+    --ctrl-input-pad: 2px 8px;
+    --ctrl-input-fs: 0.79rem;
+  }
+
+  /* Compact Modal Outer & Inner Padding */
+  .modal {
+    padding: 8px !important;
+  }
+
+  .modal-content,
+  .dsdfme-modal-content,
+  .audio-modal-content,
+  .about-modal-content,
+  .bm-tg-modal-content,
+  .bm-bench-modal-content,
+  .search-tg-id-modal-content,
+  .contact-edit-modal-content {
+    padding: 10px 12px !important;
+    gap: 7px !important;
+  }
+
+  #settingsModal .modal-content {
+    padding: 0 !important;
+    gap: 0 !important;
+  }
+
+  #settingsModal .settings-modal-header {
+    padding: 4px 8px 0 8px !important;
+    gap: 6px !important;
+  }
+
+  #settingsModal .modal-tabs .tab-btn {
+    min-width: 34px !important;
+    min-height: 31px !important;
+    padding: 5px 9px 6px 9px !important;
+  }
+
+  #settingsModal .settings-tab-svg {
+    width: 18px !important;
+    height: 18px !important;
+  }
+
+  #settingsModal .settings-modal-body {
+    padding: 6px 8px 10px 8px !important;
+  }
+
+  /* Minimal gaps between frames and sections in menus/windows */
+  .tab-content {
+    gap: 6px !important;
+  }
+
+  .apikeys-frame,
+  .dsdfme-section,
+  .audio-section,
+  .settings-section,
+  .settings-action-block,
+  .hotspot-card {
+    margin-bottom: 5px !important;
+  }
+
+  .audio-section + .audio-section,
+  .dsdfme-section + .dsdfme-section {
+    margin-top: 5px !important;
+  }
+
+  .apikeys-frame-header {
+    min-height: 29px !important;
+    padding: 4px 10px !important;
+  }
+
+  .apikeys-frame-title,
+  .audio-section-title,
+  .dsdfme-section-title {
+    font-size: 0.79rem !important;
+  }
+
+  .apikeys-frame-body,
+  .dsdfme-section,
+  .audio-section,
+  .settings-section,
+  .settings-action-block {
+    padding: 7px 9px !important;
+    gap: 5px !important;
+  }
+
+  .dsdfme-presets-panel,
+  .audio-presets-panel {
+    padding: 4px 8px !important;
+    margin-bottom: 6px !important;
+  }
+
+  .form-group,
+  .setting-item,
+  .dsdfme-field {
+    gap: 3px !important;
+    margin-bottom: 5px !important;
+  }
+
+  .form-group:last-child,
+  .setting-item:last-child,
+  .dsdfme-field:last-child {
+    margin-bottom: 0 !important;
+  }
+
+  .form-group-row {
+    gap: 6px !important;
+  }
+
+  .form-group label,
+  .setting-item label,
+  .dsdfme-label,
+  .audio-label {
+    font-size: 0.76rem !important;
+    margin-bottom: 1px !important;
+  }
+
+  .form-hint {
+    font-size: 0.68rem !important;
+    line-height: 1.25 !important;
+    margin-top: 2px !important;
+  }
+
+  .modal-content .btn-primary,
+  .modal-content .btn-secondary,
+  .btn-modal-header-action,
+  #btnSettingsHeaderSave {
+    min-height: 26px !important;
+    height: 26px !important;
+    padding: 2px 10px !important;
+    font-size: 0.76rem !important;
+  }
+
+  .eq10-slider {
+    height: 82px !important;
+  }
+
+  .tx-eq-v-slider {
+    height: 64px !important;
+    margin: 3px 0 !important;
+  }
+
+  .modal-footer,
+  .dsdfme-modal-footer,
+  .audio-modal-footer,
+  .bm-modal-footer,
+  .contacts-modal-footer {
+    padding-top: 7px !important;
+    margin-top: 4px !important;
+    gap: 7px !important;
+  }
+
+  /* Popovers compact spacing on PC */
+  .tts-quick-settings-popup,
+  .transcriber-model-picker-popup {
+    width: 300px !important;
+  }
+  .tts-quick-header,
+  .model-picker-header {
+    padding: 5px 9px !important;
+  }
+  .tts-quick-body {
+    padding: 7px 9px 4px 9px !important;
+    gap: 5px !important;
+  }
+  .tts-quick-footer,
+  .apikeys-popover-footer {
+    padding: 5px 9px !important;
+  }
+}
+
+/* ==========================================================================
+   BRANCH 2: SMARTPHONE & TOUCH SCREEN (@media (max-width: 768px), (pointer: coarse))
+   Ultra-tight edge/frame margins + ergonomic touch-safe hit targets
+   ========================================================================== */
+@media (max-width: 768px), (pointer: coarse) {
+  :root {
+    --ctrl-range-h: 21px;
+    --ctrl-range-notch-w: 4px;
+    --ctrl-range-notch-h: 58%;
+    --ctrl-chk-size: 19px;
+    --ctrl-chk-radius: 6px;
+    --ctrl-switch-w: 35px;
+    --ctrl-switch-h: 21px;
+    --ctrl-switch-ring: 3.5px;
+    --ctrl-input-h: 30px;
+    --ctrl-input-pad: 3px 8px;
+    --ctrl-input-fs: 0.78rem;
+  }
+
+  /* Minimal safe margins to screen edges */
+  .modal {
+    padding: 2px !important;
+  }
+
+  .modal-content,
+  .dsdfme-modal-content,
+  .audio-modal-content,
+  .about-modal-content,
+  .bm-tg-modal-content,
+  .bm-bench-modal-content,
+  .search-tg-id-modal-content,
+  .contact-edit-modal-content,
+  #tgtxModal .modal-content,
+  #callIdModal .modal-content,
+  #bmTgModal .modal-content {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 6px 6px !important;
+    gap: 5px !important;
+    max-height: 97dvh !important;
+  }
+
+  #settingsModal .modal-content {
+    padding: 0 !important;
+    gap: 0 !important;
+    max-height: 97dvh !important;
+  }
+
+  #settingsModal .settings-modal-header {
+    padding: 4px 6px 0 6px !important;
+    gap: 4px !important;
+  }
+
+  #settingsModal .modal-tabs {
+    min-height: 32px !important;
+    gap: 3px !important;
+  }
+
+  #settingsModal .modal-tabs .tab-btn {
+    min-width: 31px !important;
+    min-height: 31px !important;
+    padding: 4px 6px 6px 6px !important;
+  }
+
+  #settingsModal .settings-tab-svg {
+    width: 17px !important;
+    height: 17px !important;
+  }
+
+  #settingsModal .settings-modal-body {
+    padding: 5px 5px 8px 5px !important;
+  }
+
+  /* Minimal gaps between frames and borders on mobile */
+  .tab-content,
+  .dsdfme-modal-body,
+  .audio-modal-body {
+    gap: 5px !important;
+  }
+
+  .apikeys-frame,
+  .dsdfme-section,
+  .audio-section,
+  .settings-section,
+  .settings-action-block,
+  .hotspot-card {
+    margin-bottom: 4px !important;
+  }
+
+  .audio-section + .audio-section,
+  .dsdfme-section + .dsdfme-section {
+    margin-top: 4px !important;
+  }
+
+  .apikeys-frame-header {
+    min-height: 30px !important;
+    padding: 4px 8px !important;
+  }
+
+  .apikeys-frame-title,
+  .audio-section-title,
+  .dsdfme-section-title {
+    font-size: 0.76rem !important;
+  }
+
+  .apikeys-frame-body,
+  .dsdfme-section,
+  .audio-section,
+  .settings-section,
+  .settings-action-block {
+    padding: 6px 7px !important;
+    gap: 5px !important;
+  }
+
+  .dsdfme-presets-panel,
+  .audio-presets-panel {
+    padding: 4px 6px !important;
+    margin-bottom: 5px !important;
+  }
+
+  .form-group,
+  .setting-item,
+  .dsdfme-field {
+    gap: 2px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .form-group:last-child,
+  .setting-item:last-child,
+  .dsdfme-field:last-child {
+    margin-bottom: 0 !important;
+  }
+
+  .form-group-row {
+    gap: 4px !important;
+  }
+
+  /* Ergonomic touch hit targets for checkboxes & sliders without visual bloat */
+  .form-group-checkbox label,
+  .tts-quick-cb-label,
+  .dsdfme-checkbox-label,
+  .audio-checkbox-label,
+  .bm-checkbox-label,
+  .apikeys-mode-row,
+  .rec-setting-row {
+    min-height: 24px !important;
+    gap: 7px !important;
+    font-size: 0.77rem !important;
+  }
+
+  input[type="range"]:not(.vertical-volume-slider):not(.volume-slider-v):not(.eq10-slider):not(.tx-eq-v-slider) {
+    margin: 4px 0 !important;
+  }
+
+  .modal-content .btn-primary,
+  .modal-content .btn-secondary,
+  .btn-modal-header-action,
+  #btnSettingsHeaderSave {
+    min-height: 28px !important;
+    height: 28px !important;
+    padding: 2px 9px !important;
+    font-size: 0.75rem !important;
+  }
+
+  .eq10-slider {
+    height: 76px !important;
+  }
+
+  .tx-eq-v-slider {
+    height: 60px !important;
+    margin: 2px 0 !important;
+  }
+
+  .modal-footer,
+  .dsdfme-modal-footer,
+  .audio-modal-footer,
+  .bm-modal-footer {
+    padding-top: 5px !important;
+    margin-top: 3px !important;
+    gap: 5px !important;
+  }
+
+  .tts-quick-settings-popup,
+  .transcriber-model-picker-popup {
+    width: min(306px, calc(100vw - 8px)) !important;
+  }
+  .tts-quick-header,
+  .model-picker-header {
+    padding: 5px 8px !important;
+  }
+  .tts-quick-body {
+    padding: 6px 8px 4px 8px !important;
+    gap: 5px !important;
+  }
+  .tts-quick-footer,
+  .apikeys-popover-footer {
+    padding: 5px 8px !important;
+  }
 }
 
 

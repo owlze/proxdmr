@@ -848,8 +848,10 @@ export function renderTsAudioModeBtnContent(btn, mode, isXlx = false) {
   const cid = _resolveHotspotId(card ? card.dataset.hotspotId : null);
   const isYsf = (card && (card.classList.contains("card-net-ysf") || (card.dataset.networkType || "").toLowerCase() === "ysf")) || (typeof getHotspotNetworkType === "function" && getHotspotNetworkType(cid) === "ysf");
   const isM17 = (card && (card.classList.contains("card-net-m17") || (card.dataset.networkType || "").toLowerCase() === "m17")) || (typeof getHotspotNetworkType === "function" && getHotspotNetworkType(cid) === "m17");
+  const isDstar = (card && (card.classList.contains("card-net-dstar") || (card.dataset.networkType || "").toLowerCase() === "dstar")) || (typeof getHotspotNetworkType === "function" && getHotspotNetworkType(cid) === "dstar");
+  const isSvx = (card && (card.classList.contains("card-net-svx") || (card.dataset.networkType || "").toLowerCase() === "svx")) || (typeof getHotspotNetworkType === "function" && getHotspotNetworkType(cid) === "svx");
 
-  if (isYsf || isM17) {
+  if (isYsf || isM17 || isDstar || isSvx) {
     btn.style.display = "none";
     return;
   }

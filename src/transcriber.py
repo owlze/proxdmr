@@ -1322,9 +1322,9 @@ class GeminiTranscriberService:
         self.tts_speed: float = 1.0
         self.tts_auto_speed: bool = False
         self.tts_auto_speed_max: float = 1.40
-        self.tts_ducking_level: float = 0.80
+        self.tts_ducking_level: float = 0.03
         self._tempo_controller = TtsTempoController()
-        self.tts_pause_ducking_level: float = 1.0
+        self.tts_pause_ducking_level: float = 0.13
         self.tts_mute_others: bool = True
         self.tts_announce_callsign: bool = False
         self.tts_skip_short_callsign: bool = True
@@ -1359,8 +1359,8 @@ class GeminiTranscriberService:
         tts_speed: float = 1.0,
         tts_auto_speed: bool = False,
         tts_auto_speed_max: float = 1.40,
-        tts_ducking_level: float = 0.80,
-        tts_pause_ducking_level: float = 1.0,
+        tts_ducking_level: float = 0.03,
+        tts_pause_ducking_level: float = 0.13,
         tts_mute_others: bool = True,
         tts_announce_callsign: bool = False,
         tts_skip_short_callsign: bool = True,
@@ -1442,8 +1442,14 @@ class GeminiTranscriberService:
         self.tts_speed = float(tts_speed or 1.0)
         self.tts_auto_speed = bool(tts_auto_speed)
         self.tts_auto_speed_max = round(max(1.10, min(1.75, float(tts_auto_speed_max or 1.40))), 2)
-        self.tts_ducking_level = float(tts_ducking_level if tts_ducking_level is not None else 0.80)
-        self.tts_pause_ducking_level = float(tts_pause_ducking_level if tts_pause_ducking_level is not None else 1.0)
+        raw_d = float(tts_ducking_level if tts_ducking_level is not None else 0.03)
+        if raw_d > 1.0:
+            raw_d = raw_d / 100.0
+        self.tts_ducking_level = round(max(0.0, min(0.25, raw_d)), 2)
+        raw_pd = float(tts_pause_ducking_level if tts_pause_ducking_level is not None else 0.13)
+        if raw_pd > 1.0:
+            raw_pd = raw_pd / 100.0
+        self.tts_pause_ducking_level = round(max(0.0, min(0.25, raw_pd)), 2)
         self.tts_mute_others = bool(tts_mute_others)
         self.tts_announce_callsign = bool(tts_announce_callsign)
         self.tts_skip_short_callsign = bool(tts_skip_short_callsign)

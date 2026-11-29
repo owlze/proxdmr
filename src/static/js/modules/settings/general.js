@@ -26,11 +26,11 @@ import {
   getMuteFadeDuration,
   setMuteFadeDuration,
   applyMuteFadeUIAndEngine
-} from "../audio/volume-mute.js?v=2.9.826";
+} from "../audio/volume-mute.js?v=2.9.842";
 import {
   isCheckMicOnTxEnabled,
   setCheckMicOnTxEnabled
-} from "../ptt/engine.js?v=2.9.792";
+} from "../ptt/engine.js?v=2.9.842";
 import { setHapticEnabled, setHapticDuration } from "../core/haptic.js?v=2.9.711";
 import {
   isShowServerLoadIndicatorEnabled,
@@ -38,7 +38,7 @@ import {
   getServerLoadChartSettings,
   syncServerLoadChartSettingsUI,
   setServerLoadChartSettings
-} from "../network/ws.js?v=2.9.826";
+} from "../network/ws.js?v=2.9.842";
 
 export function initGeneralSettings() {
   const optCheckMic = document.getElementById("optCheckMicOnTx");
@@ -84,14 +84,6 @@ export function initGeneralSettings() {
     });
   }
   applyMuteFadeUIAndEngine();
-  const optShowServerLoad = document.getElementById("optShowServerLoad");
-  if (optShowServerLoad && !optShowServerLoad._wired) {
-    optShowServerLoad._wired = true;
-    optShowServerLoad.checked = isShowServerLoadIndicatorEnabled();
-    optShowServerLoad.addEventListener("change", () => {
-      setShowServerLoadIndicatorEnabled(optShowServerLoad.checked, true);
-    });
-  }
   const optShowServerLoadApp = document.getElementById("optShowServerLoadAppearance");
   if (optShowServerLoadApp && !optShowServerLoadApp._wired) {
     optShowServerLoadApp._wired = true;
@@ -231,7 +223,6 @@ export function initGeneralSettings() {
     const optSingleHsAudio = document.getElementById("optSingleHotspotAudio");
     const optMuteFadeEnEl = document.getElementById("optMuteFadeEnabled");
     const optMuteFadeDurEl = document.getElementById("optMuteFadeDuration");
-    const optShowLoadEl = document.getElementById("optShowServerLoad");
     const optShowLoadAppEl = document.getElementById("optShowServerLoadAppearance");
     const optRamColEl = document.getElementById("optSysRamColorPicker");
     const optCpuColEl = document.getElementById("optSysCpuColorPicker");
@@ -251,7 +242,7 @@ export function initGeneralSettings() {
     const muteFadeDuration = (muteFadeDurationRaw !== undefined && !isNaN(muteFadeDurationRaw))
       ? Math.round(Math.max(0.1, Math.min(2.0, muteFadeDurationRaw)) * 10) / 10
       : undefined;
-    const showServerLoad = optShowLoadEl ? optShowLoadEl.checked : (optShowLoadAppEl ? optShowLoadAppEl.checked : undefined);
+    const showServerLoad = optShowLoadAppEl ? optShowLoadAppEl.checked : undefined;
     const chartCfgSaved = setServerLoadChartSettings({
       ram_color: optRamColEl ? optRamColEl.value : undefined,
       cpu_color: optCpuColEl ? optCpuColEl.value : undefined,
@@ -360,7 +351,17 @@ export function initGeneralSettings() {
         window.scheduleSyncClientSettings();
       }
 
-      if (data && data.status === "ok") {
+      let recSaveOk = true;
+      if (
+        typeof window !== "undefined" &&
+        window.recordingsManager &&
+        window.recordingsManager._generalRecSettingsDirty &&
+        typeof window.recordingsManager.saveSettings === "function"
+      ) {
+        recSaveOk = await window.recordingsManager.saveSettings({ silent: true, closeModal: false });
+      }
+
+      if (data && data.status === "ok" && recSaveOk) {
         showToast(window.t ? window.t("general.settings_saved", {}, "✓ Настройки успешно сохранены") : "✓ Настройки успешно сохранены", "success");
         if (typeof window.clearSettingsTabDirty === "function") {
           window.clearSettingsTabDirty("tab-general");
