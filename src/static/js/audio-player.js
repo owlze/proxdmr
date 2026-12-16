@@ -10,6 +10,7 @@
 class ClassicalDspAgc {
   constructor() {
     this.enabled = true;
+    this.limiterEnabled = true;
     this.profile = "standard";
     this.depthDb = 18;
     this.gainRaw = 35;
@@ -31,8 +32,9 @@ class ClassicalDspAgc {
     this.lastAppliedGain = 1.0;
   }
 
-  configure({ enabled, depthDb, gainRaw } = {}) {
+  configure({ enabled, depthDb, gainRaw, limiterEnabled } = {}) {
     if (enabled !== undefined) this.enabled = Boolean(enabled);
+    if (limiterEnabled !== undefined) this.limiterEnabled = Boolean(limiterEnabled);
     if (depthDb !== undefined) {
       const d = parseFloat(depthDb);
       if (!isNaN(d)) {
@@ -107,12 +109,8 @@ class ClassicalDspAgc {
   processChunk(chunkRms, now, chunkDur = 0.06, chunkPeak = 0.0) {
     const gainMult = (this.gainRaw || 35) / 10.0;
     if (!this.enabled) {
-      let manual = Math.min(4.0, Math.max(0.4, gainMult / 2.5));
-      if (chunkPeak > 0.001 && (chunkPeak * manual) > 1.05) {
-        manual = Math.max(0.4, Math.min(manual, 1.05 / chunkPeak));
-      }
-      this.currentGain = manual;
-      return manual;
+      this.currentGain = 1.0;
+      return 1.0;
     }
 
     if (!this.isSpeechActive) {
@@ -125,9 +123,9 @@ class ClassicalDspAgc {
       this.lastSpeechTime = now;
       const isFastAttack = this.initialized && (chunkRms > this.envelope * 1.8);
       const attAlpha = Math.exp(-chunkDur / (isFastAttack ? 0.012 : 0.045));
-      const decAlpha = Math.exp(-chunkDur / 0.500);
+      const decAlpha = Math.exp(-chunkDur / 0.250);
       if (!this.initialized) {
-        this.envelope = Math.max(chunkRms, this.targetRms * 0.75);
+        this.envelope = Math.max(chunkRms, 0.025);
         this.initialized = true;
       } else if (chunkRms > this.envelope) {
         this.envelope = attAlpha * this.envelope + (1.0 - attAlpha) * chunkRms;
@@ -153,13 +151,23 @@ class ClassicalDspAgc {
       return targetGain;
     } else {
       const elapsed = (this.lastSpeechTime > 0) ? (now - this.lastSpeechTime) : 999.0;
+      let targetGain;
       if (elapsed < this.hangTime) {
-        return this.currentGain;
+        targetGain = this.currentGain;
+      } else {
+        const alphaRelease = Math.exp(-chunkDur / Math.max(0.1, this.decayTime));
+        this.currentGain = alphaRelease * this.currentGain + (1.0 - alphaRelease) * 1.0;
+        this.envelope = alphaRelease * this.envelope + (1.0 - alphaRelease) * Math.min(this.envelope, this.targetRms * 0.35);
+        if (elapsed >= 1.2) {
+          this.initialized = false;
+        }
+        targetGain = this.currentGain;
       }
-      const alphaRelease = Math.exp(-chunkDur / Math.max(0.1, this.decayTime));
-      this.currentGain = alphaRelease * this.currentGain + (1.0 - alphaRelease) * 1.0;
-      this.envelope = alphaRelease * this.envelope + (1.0 - alphaRelease) * (this.targetRms * 0.75);
-      return this.currentGain;
+      if (chunkPeak > 0.001 && (chunkPeak * targetGain) > 0.96) {
+        const minLin = Math.pow(10.0, this.minGainDb / 20.0);
+        targetGain = Math.max(minLin, Math.min(targetGain, 0.96 / chunkPeak));
+      }
+      return targetGain;
     }
   }
 
@@ -186,10 +194,15 @@ class ClassicalDspAgc {
     for (let i = 0; i < n; i++) {
       currGain += gainStep;
       let s = inSamples[i] * currGain;
-      if (s > 0.82) {
-        s = 0.82 + 0.18 * Math.tanh((s - 0.82) / 0.18);
-      } else if (s < -0.82) {
-        s = -0.82 + 0.18 * Math.tanh((s + 0.82) / 0.18);
+      if (this.limiterEnabled) {
+        if (s > 0.82) {
+          s = 0.82 + 0.18 * Math.tanh((s - 0.82) / 0.18);
+        } else if (s < -0.82) {
+          s = -0.82 + 0.18 * Math.tanh((s + 0.82) / 0.18);
+        }
+      } else {
+        if (s > 1.0) s = 1.0;
+        else if (s < -1.0) s = -1.0;
       }
       inSamples[i] = s;
     }
@@ -211,8 +224,10 @@ if (typeof window !== "undefined") {
   window.ClassicalDspAgc = ClassicalDspAgc;
 }
 
+const TTS_CLEAN_BUS_GAIN = 0.90;
+
 class HotspotAudioSlot {
-  constructor(slot, audioCtx, channelGainNode, player = null) {
+  constructor(slot, audioCtx, channelGainNode, player = null, ttsChannelGainNode = null) {
     this.slot = slot;
     this.audioCtx = audioCtx;
     this.player = player;
@@ -249,6 +264,13 @@ class HotspotAudioSlot {
     this.panMerger = null;
     this.slotPanNode = null;
 
+    // Dedicated clean TTS pan matrix (routes to ttsChannelGainNode -> ttsInputBus -> masterLimiter, bypassing RX EQ10/AutoPad)
+    this.ttsUseChannelMerger = false;
+    this.ttsPanLeftGain = null;
+    this.ttsPanRightGain = null;
+    this.ttsPanMerger = null;
+    this.ttsSlotPanNode = null;
+
     // True hardware-grade discrete 2-channel matrix commutation (channel 0 = L, channel 1 = R):
     // Eliminates StereoPannerNode equal-power attenuation (-3dB) and ensures 100% discrete separation on all devices
     if (audioCtx && typeof audioCtx.createChannelMerger === "function") {
@@ -280,6 +302,41 @@ class HotspotAudioSlot {
       } catch (e) {
         console.warn("[AUDIO] createStereoPanner failed:", e);
         this.slotPanNode = null;
+      }
+    }
+
+    if (ttsChannelGainNode && audioCtx) {
+      if (typeof audioCtx.createChannelMerger === "function") {
+        try {
+          this.ttsPanLeftGain = audioCtx.createGain();
+          this.ttsPanRightGain = audioCtx.createGain();
+          try {
+            this.ttsPanLeftGain.channelCount = 1;
+            this.ttsPanLeftGain.channelCountMode = "explicit";
+            this.ttsPanRightGain.channelCount = 1;
+            this.ttsPanRightGain.channelCountMode = "explicit";
+          } catch (_) {}
+          this.ttsPanLeftGain.gain.value = 1.0;
+          this.ttsPanRightGain.gain.value = 1.0;
+          this.ttsPanMerger = audioCtx.createChannelMerger(2);
+          this.ttsPanLeftGain.connect(this.ttsPanMerger, 0, 0);
+          this.ttsPanRightGain.connect(this.ttsPanMerger, 0, 1);
+          this.ttsPanMerger.connect(ttsChannelGainNode);
+          this.ttsUseChannelMerger = true;
+        } catch (e) {
+          console.warn("[AUDIO] TTS ChannelMerger pan setup failed:", e);
+          this.ttsUseChannelMerger = false;
+        }
+      }
+      if (!this.ttsUseChannelMerger && typeof audioCtx.createStereoPanner === "function") {
+        try {
+          this.ttsSlotPanNode = audioCtx.createStereoPanner();
+          this.ttsSlotPanNode.pan.value = 0.0;
+          this.ttsSlotPanNode.connect(ttsChannelGainNode);
+        } catch (e) {
+          console.warn("[AUDIO] TTS createStereoPanner failed:", e);
+          this.ttsSlotPanNode = null;
+        }
       }
     }
     
@@ -325,41 +382,49 @@ class HotspotAudioSlot {
     const lVal = this.panMode === "R" ? 0.0 : 1.0;
     const rVal = this.panMode === "L" ? 0.0 : 1.0;
 
-    if (this.panLeftGain && this.panRightGain && this.audioCtx) {
+    const applyLrPair = (leftGain, rightGain) => {
+      if (!leftGain || !rightGain || !this.audioCtx) return;
       try {
-        const curL = this.panLeftGain.gain.value;
-        this.panLeftGain.gain.cancelScheduledValues(now);
-        this.panLeftGain.gain.setValueAtTime(curL, now);
-        this.panLeftGain.gain.linearRampToValueAtTime(lVal, now + 0.015);
-        this.panLeftGain.gain.value = lVal;
+        const curL = leftGain.gain.value;
+        leftGain.gain.cancelScheduledValues(now);
+        leftGain.gain.setValueAtTime(curL, now);
+        leftGain.gain.linearRampToValueAtTime(lVal, now + 0.015);
+        leftGain.gain.value = lVal;
       } catch (_) {
-        try { this.panLeftGain.gain.value = lVal; } catch (_) {}
+        try { leftGain.gain.value = lVal; } catch (__) {}
       }
       try {
-        const curR = this.panRightGain.gain.value;
-        this.panRightGain.gain.cancelScheduledValues(now);
-        this.panRightGain.gain.setValueAtTime(curR, now);
-        this.panRightGain.gain.linearRampToValueAtTime(rVal, now + 0.015);
-        this.panRightGain.gain.value = rVal;
+        const curR = rightGain.gain.value;
+        rightGain.gain.cancelScheduledValues(now);
+        rightGain.gain.setValueAtTime(curR, now);
+        rightGain.gain.linearRampToValueAtTime(rVal, now + 0.015);
+        rightGain.gain.value = rVal;
       } catch (_) {
-        try { this.panRightGain.gain.value = rVal; } catch (_) {}
+        try { rightGain.gain.value = rVal; } catch (__) {}
       }
-    }
+    };
 
-    if (this.slotPanNode && this.audioCtx) {
+    applyLrPair(this.panLeftGain, this.panRightGain);
+    applyLrPair(this.ttsPanLeftGain, this.ttsPanRightGain);
+
+    const applyStereoPan = (panNode) => {
+      if (!panNode || !this.audioCtx) return;
       const targetVal = this.panMode === "L" ? -1.0 : (this.panMode === "R" ? 1.0 : 0.0);
       try {
-        const curPan = this.slotPanNode.pan.value;
-        this.slotPanNode.pan.cancelScheduledValues(now);
-        this.slotPanNode.pan.setValueAtTime(curPan, now);
-        this.slotPanNode.pan.linearRampToValueAtTime(targetVal, now + 0.015);
-        this.slotPanNode.pan.value = targetVal;
+        const curPan = panNode.pan.value;
+        panNode.pan.cancelScheduledValues(now);
+        panNode.pan.setValueAtTime(curPan, now);
+        panNode.pan.linearRampToValueAtTime(targetVal, now + 0.015);
+        panNode.pan.value = targetVal;
       } catch (_) {
         try {
-          this.slotPanNode.pan.value = targetVal;
-        } catch (_) {}
+          panNode.pan.value = targetVal;
+        } catch (__) {}
       }
-    }
+    };
+
+    applyStereoPan(this.slotPanNode);
+    applyStereoPan(this.ttsSlotPanNode);
   }
 
   setMuted(muted, opts = null) {
@@ -392,7 +457,7 @@ class HotspotAudioSlot {
       this.activeTtsHandles.forEach(h => {
         if (h && h.gainNode && !h.bypassSlotMute) {
           try {
-            const nom = (typeof h.nominalGain === "number") ? h.nominalGain : 0.40;
+            const nom = (typeof h.nominalGain === "number") ? h.nominalGain : TTS_CLEAN_BUS_GAIN;
             const ttsTarget = this.isMuted ? 0.0 : nom;
             if (this.player && typeof this.player._rampGainParam === "function") {
               this.player._rampGainParam(h.gainNode.gain, ttsTarget, fadeSec, this.audioCtx);
@@ -666,10 +731,32 @@ class HotspotAudioChannel {
       } catch (e) { }
     }
 
+    // Dedicated clean TTS channel gain (tracks hotspot volume & mute, bypasses RX EQ10/AutoPad)
+    this.ttsChannelGainNode = audioCtx.createGain();
+    this.ttsChannelGainNode.gain.value = this._getTtsTargetGain();
+    try {
+      this.ttsChannelGainNode.channelCount = 2;
+      this.ttsChannelGainNode.channelCountMode = "explicit";
+      this.ttsChannelGainNode.channelInterpretation = "speakers";
+    } catch (_) {}
+
+    const ttsDest = (player && player.ttsInputBus) || (player && player.masterLimiter) || (audioCtx && audioCtx.destination) || null;
+    if (ttsDest) {
+      try {
+        this.ttsChannelGainNode.connect(ttsDest);
+      } catch (e) { }
+    }
+
     this.slots = {
-      1: new HotspotAudioSlot(1, audioCtx, this.channelGainNode, player),
-      2: new HotspotAudioSlot(2, audioCtx, this.channelGainNode, player)
+      1: new HotspotAudioSlot(1, audioCtx, this.channelGainNode, player, this.ttsChannelGainNode),
+      2: new HotspotAudioSlot(2, audioCtx, this.channelGainNode, player, this.ttsChannelGainNode)
     };
+  }
+
+  _getTtsTargetGain() {
+    if (this.isEffectivelyMuted()) return 0.0;
+    // Track hotspot volume 1:1 across 0..100%, cap RX Boost lift at +6 dB (2.0x) to prevent limiter pumping
+    return Math.min(2.0, Math.max(0.0, Number(this.volume) || 0.0));
   }
 
   onTransmissionEnd(slot = null) {
@@ -799,6 +886,16 @@ class HotspotAudioChannel {
         this.channelGainNode.gain.setTargetAtTime(target, now, 0.015);
       }
     }
+    if (this.ttsChannelGainNode && this.audioCtx) {
+      const ttsTarget = this._getTtsTargetGain();
+      if (this.player && typeof this.player._rampGainParam === "function") {
+        this.player._rampGainParam(this.ttsChannelGainNode.gain, ttsTarget, fadeSec, this.audioCtx);
+      } else {
+        const now = this.audioCtx.currentTime;
+        this.ttsChannelGainNode.gain.cancelScheduledValues(now);
+        this.ttsChannelGainNode.gain.setTargetAtTime(ttsTarget, now, 0.015);
+      }
+    }
   }
 
   setMuted(muted, opts = null) {
@@ -827,15 +924,27 @@ class HotspotAudioChannel {
     // Only divide by 100 if raw is a whole percentage > 25 (e.g. 50%, 80%, 100%)
     const normalized = raw > 25.0 ? (raw / 100.0) : raw;
     this.volume = Math.max(0.0, Math.min(25.0, normalized));
-    if (!this.isEffectivelyMuted() && this.audioCtx && this.channelGainNode) {
+    if (!this.isEffectivelyMuted() && this.audioCtx) {
       const nowMs = (typeof performance !== "undefined" ? performance.now() : Date.now());
       const remFadeSec = Math.max(0, ((this._channelFadeInUntilMs || 0) - nowMs) / 1000.0);
-      if (remFadeSec > 0.02 && this.player && typeof this.player._rampGainParam === "function") {
-        this.player._rampGainParam(this.channelGainNode.gain, this.volume, remFadeSec, this.audioCtx);
-      } else {
-        const now = this.audioCtx.currentTime;
-        this.channelGainNode.gain.cancelScheduledValues(now);
-        this.channelGainNode.gain.setTargetAtTime(this.volume, now, 0.015);
+      if (this.channelGainNode) {
+        if (remFadeSec > 0.02 && this.player && typeof this.player._rampGainParam === "function") {
+          this.player._rampGainParam(this.channelGainNode.gain, this.volume, remFadeSec, this.audioCtx);
+        } else {
+          const now = this.audioCtx.currentTime;
+          this.channelGainNode.gain.cancelScheduledValues(now);
+          this.channelGainNode.gain.setTargetAtTime(this.volume, now, 0.015);
+        }
+      }
+      if (this.ttsChannelGainNode) {
+        const ttsTarget = this._getTtsTargetGain();
+        if (remFadeSec > 0.02 && this.player && typeof this.player._rampGainParam === "function") {
+          this.player._rampGainParam(this.ttsChannelGainNode.gain, ttsTarget, remFadeSec, this.audioCtx);
+        } else {
+          const now = this.audioCtx.currentTime;
+          this.ttsChannelGainNode.gain.cancelScheduledValues(now);
+          this.ttsChannelGainNode.gain.setTargetAtTime(ttsTarget, now, 0.015);
+        }
       }
     }
   }
@@ -852,6 +961,7 @@ class DMRAudioPlayer {
   constructor() {
     this.audioCtx = null;
     this.rxInputBus = null;
+    this.ttsInputBus = null;
     this.recordingsInputBus = null;
     this.eqLowNode = null;
     this.eqMidNode = null;
@@ -1080,7 +1190,16 @@ class DMRAudioPlayer {
           this.rxInputBus.channelInterpretation = "speakers";
         } catch (_) {}
 
-        // 0b. Dedicated Recordings / Log Player Input Bus (routes directly to limiter + master gain)
+        // 0b. Dedicated Clean Live TTS Input Bus (bypasses narrowband RX EQ10 & AutoPad; follows soloMuted)
+        this.ttsInputBus = this.audioCtx.createGain();
+        this.ttsInputBus.gain.value = this.soloMuted ? 0.0 : 1.0;
+        try {
+          this.ttsInputBus.channelCount = 2;
+          this.ttsInputBus.channelCountMode = "explicit";
+          this.ttsInputBus.channelInterpretation = "speakers";
+        } catch (_) {}
+
+        // 0c. Dedicated Recordings / Log Player Input Bus (routes directly to limiter + master gain)
         this.recordingsInputBus = this.audioCtx.createGain();
         this.recordingsInputBus.gain.value = 1.0;
         try {
@@ -1144,8 +1263,9 @@ class DMRAudioPlayer {
         } catch (_) {}
 
         // Connect graph:
-        // Live RX: rxInputBus -> eq10Filters[0..9] -> preGainNode -> masterLimiter -> masterGainNode -> destination
-        // Log Player: recordingsInputBus -> masterLimiter -> masterGainNode -> destination
+        // Live RX:    rxInputBus -> eq10Filters[0..9] -> preGainNode -> masterLimiter -> masterGainNode -> destination
+        // Live TTS:   ttsInputBus ------------------------------------> masterLimiter -> masterGainNode -> destination
+        // Log Player: recordingsInputBus -----------------------------> masterLimiter -> masterGainNode -> destination
         let prevNode = this.rxInputBus;
         for (let i = 0; i < this.eq10Filters.length; i++) {
           prevNode.connect(this.eq10Filters[i]);
@@ -1153,6 +1273,7 @@ class DMRAudioPlayer {
         }
         prevNode.connect(this.preGainNode);
         this.preGainNode.connect(this.masterLimiter);
+        this.ttsInputBus.connect(this.masterLimiter);
         this.recordingsInputBus.connect(this.masterLimiter);
         this.masterLimiter.connect(this.masterGainNode);
         this.masterGainNode.connect(this.audioCtx.destination);
@@ -1190,7 +1311,7 @@ class DMRAudioPlayer {
     }
     this.workletInitPromise = (async () => {
       try {
-        await this.audioCtx.audioWorklet.addModule(`/static/js/worklets/dmr-audio-processor.js?v=2.9.803`);
+        await this.audioCtx.audioWorklet.addModule(`/static/js/worklets/dmr-audio-processor.js?v=2.9.860`);
         this.workletNode = new AudioWorkletNode(this.audioCtx, "dmr-audio-processor", {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -1242,7 +1363,8 @@ class DMRAudioPlayer {
         type: "set_agc_config",
         enabled: this.agcEnabled,
         depthDb: this.agcDepthDb,
-        gainRaw: this.agcGainRaw
+        gainRaw: this.agcGainRaw,
+        limiterEnabled: this.limiterEnabled
       });
       this.workletNode.port.postMessage({
         type: "set_jitter_buffer",
@@ -1560,7 +1682,6 @@ class DMRAudioPlayer {
   feed(arrayBuffer, hotspotId = "default", slot = 1) {
     this.ensureInitialized();
     if (!this.audioCtx) return;
-    this.ensureProfileForHotspot(hotspotId);
     if (this.audioCtx.state === "suspended") {
       this.audioCtx.resume().catch(() => {});
     }
@@ -1580,6 +1701,9 @@ class DMRAudioPlayer {
         return;
       }
     }
+
+    // Switch active RX DSP profile only for unmuted audible hotspots
+    this.ensureProfileForHotspot(hotspotId);
 
     if (this.useWorklet && this.workletNode) {
       try {
@@ -1777,38 +1901,37 @@ class DMRAudioPlayer {
           ? Boolean(this.globalMuted || this.pttMuted)
           : Boolean(ch.isMuted || this.globalMuted || this.pttMuted || this.soloMuted));
     
-    // Balanced gain factor with 0 dB unity master bus:
-    // TTS WAV is normalized near 0 dBFS while RX AGC targets ~ -13..-10 dBFS RMS;
-    // 0.40 balances voice announcements cleanly with DMR reception without loudness jump.
-    ttsGain.gain.value = (isSlotMuted || isChannelMuted) ? 0.0 : 0.40;
+    // Balanced gain factor on clean EQ-bypass TTS bus (ttsInputBus -> masterLimiter):
+    // Server normalizes active speech RMS of all TTS engines to -14 dBFS (peak ceiling -0.35 dBFS);
+    // 0.90 (-0.9 dB) lands cleanly below -1 dBFS limiter and matches live ASL/DMR RX loudness identically.
+    const nominalGain = TTS_CLEAN_BUS_GAIN;
+    ttsGain.gain.value = (isSlotMuted || isChannelMuted) ? 0.0 : nominalGain;
 
     source.connect(ttsGain);
 
-    // If this is an independent test or history read (useDirectBus), route directly to recordingsInputBus
-    // which bypasses rxInputBus and hotspot slot mutes completely!
+    // Independent test or history read (useDirectBus) routes to recordingsInputBus;
+    // Live TTS routes through dedicated slot TTS pan -> channel ttsChannelGainNode -> ttsInputBus -> masterLimiter
+    // completely bypassing narrowband RX EQ10 and AutoPad so ASL & DMR TTS sound identically loud and crisp!
     if (useDirectBus) {
       ttsGain.connect(this.recordingsInputBus || this.masterLimiter || this.audioCtx.destination);
-    } else if (slotObj && slotObj.useChannelMerger && slotObj.panLeftGain && slotObj.panRightGain) {
-      ttsGain.connect(slotObj.panLeftGain);
-      ttsGain.connect(slotObj.panRightGain);
-    } else if (slotObj && slotObj.slotPanNode) {
-      ttsGain.connect(slotObj.slotPanNode);
-    } else if (slotObj && slotObj.panLeftGain && slotObj.panRightGain) {
-      ttsGain.connect(slotObj.panLeftGain);
-      ttsGain.connect(slotObj.panRightGain);
-    } else if (ch && ch.channelGainNode) {
-      ttsGain.connect(ch.channelGainNode);
-    } else if (this.rxInputBus) {
-      ttsGain.connect(this.rxInputBus);
+    } else if (slotObj && slotObj.ttsUseChannelMerger && slotObj.ttsPanLeftGain && slotObj.ttsPanRightGain) {
+      ttsGain.connect(slotObj.ttsPanLeftGain);
+      ttsGain.connect(slotObj.ttsPanRightGain);
+    } else if (slotObj && slotObj.ttsSlotPanNode) {
+      ttsGain.connect(slotObj.ttsSlotPanNode);
+    } else if (ch && ch.ttsChannelGainNode) {
+      ttsGain.connect(ch.ttsChannelGainNode);
+    } else if (this.ttsInputBus) {
+      ttsGain.connect(this.ttsInputBus);
     } else {
-      ttsGain.connect(this.audioCtx.destination);
+      ttsGain.connect(this.masterLimiter || this.audioCtx.destination);
     }
 
     let finished = false;
     const handle = {
       source,
       gainNode: ttsGain,
-      nominalGain: 0.40,
+      nominalGain: nominalGain,
       _lastSyncedMuted: Boolean(isSlotMuted || isChannelMuted),
       hotspotId: hid,
       slot: s,
@@ -2156,6 +2279,9 @@ class DMRAudioPlayer {
       if (this.audioCtx && this.rxInputBus) {
         this._rampGainParam(this.rxInputBus.gain, 0.0, fadeSec, this.audioCtx);
       }
+      if (this.audioCtx && this.ttsInputBus) {
+        this._rampGainParam(this.ttsInputBus.gain, 0.0, fadeSec, this.audioCtx);
+      }
 
       const finalizeSoloMute = () => {
         this._soloPostMuteTimer = null;
@@ -2192,6 +2318,9 @@ class DMRAudioPlayer {
       }
       if (this.audioCtx && this.rxInputBus) {
         this._rampGainParam(this.rxInputBus.gain, 1.0, fadeSec, this.audioCtx);
+      }
+      if (this.audioCtx && this.ttsInputBus) {
+        this._rampGainParam(this.ttsInputBus.gain, 1.0, fadeSec, this.audioCtx);
       }
     }
   }
@@ -2473,6 +2602,7 @@ class DMRAudioPlayer {
       }
     }
     this._applyEq10AutoGainPad();
+    this._syncAgcToEngine();
   }
 
   _syncAgcToEngine() {
@@ -2482,7 +2612,8 @@ class DMRAudioPlayer {
           type: "set_agc_config",
           enabled: this.agcEnabled,
           depthDb: this.agcDepthDb,
-          gainRaw: this.agcGainRaw
+          gainRaw: this.agcGainRaw,
+          limiterEnabled: this.limiterEnabled
         });
       } catch (_) {}
     }
@@ -2500,11 +2631,12 @@ class DMRAudioPlayer {
     }
   }
 
-  setRxAgcConfig({ enabled, depthDb, gainRaw } = {}, targetNet = null) {
+  setRxAgcConfig({ enabled, depthDb, gainRaw, limiterEnabled } = {}, targetNet = null) {
     const net = targetNet ? (targetNet === "allstar" ? "allstar" : "dmr") : (this.activeProfileNet || "dmr");
     const prof = this.dspProfiles && this.dspProfiles[net];
     if (prof) {
       if (enabled !== undefined) prof.agcEnabled = Boolean(enabled);
+      if (limiterEnabled !== undefined) prof.limiterEnabled = Boolean(limiterEnabled);
       if (depthDb !== undefined) {
         const d = parseFloat(depthDb);
         if (!isNaN(d)) prof.agcDepthDb = Math.max(6, Math.min(30, d));
@@ -2516,6 +2648,7 @@ class DMRAudioPlayer {
     }
     if (!this.activeProfileNet || this.activeProfileNet === net) {
       if (enabled !== undefined) this.agcEnabled = Boolean(enabled);
+      if (limiterEnabled !== undefined) this.limiterEnabled = Boolean(limiterEnabled);
       if (depthDb !== undefined) {
         const d = parseFloat(depthDb);
         if (!isNaN(d)) this.agcDepthDb = Math.max(6, Math.min(30, d));
@@ -2532,7 +2665,8 @@ class DMRAudioPlayer {
     return {
       enabled: this.agcEnabled !== false,
       depthDb: this.agcDepthDb || 18,
-      gainRaw: this.agcGainRaw || 35
+      gainRaw: this.agcGainRaw || 35,
+      limiterEnabled: this.limiterEnabled !== false
     };
   }
 
@@ -2551,7 +2685,7 @@ class DMRAudioPlayer {
     return Boolean(this.deemphasis);
   }
 
-  setJitterBufferMs(ms) {
+  setJitterBufferMs(ms, persist = true) {
     const val = Math.max(40, Math.min(2000, parseInt(ms, 10) || 120));
     this.jitterBufferMs = val;
     if (this.useWorklet && this.workletNode) {
@@ -2559,11 +2693,13 @@ class DMRAudioPlayer {
         this.workletNode.port.postMessage({ type: "set_jitter_buffer", ms: val });
       } catch (_) {}
     }
-    try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem("proxdmr_jitter_buffer_ms", String(val));
-      }
-    } catch (_) {}
+    if (persist) {
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("proxdmr_jitter_buffer_ms", String(val));
+        }
+      } catch (_) {}
+    }
   }
 
   getJitterBufferMs() {

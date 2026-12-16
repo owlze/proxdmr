@@ -26,11 +26,11 @@ import {
   getMuteFadeDuration,
   setMuteFadeDuration,
   applyMuteFadeUIAndEngine
-} from "../audio/volume-mute.js?v=2.9.842";
+} from "../audio/volume-mute.js?v=2.9.860";
 import {
   isCheckMicOnTxEnabled,
   setCheckMicOnTxEnabled
-} from "../ptt/engine.js?v=2.9.842";
+} from "../ptt/engine.js?v=2.9.860";
 import { setHapticEnabled, setHapticDuration } from "../core/haptic.js?v=2.9.711";
 import {
   isShowServerLoadIndicatorEnabled,
@@ -38,7 +38,7 @@ import {
   getServerLoadChartSettings,
   syncServerLoadChartSettingsUI,
   setServerLoadChartSettings
-} from "../network/ws.js?v=2.9.842";
+} from "../network/ws.js?v=2.9.860";
 
 export function initGeneralSettings() {
   const optCheckMic = document.getElementById("optCheckMicOnTx");

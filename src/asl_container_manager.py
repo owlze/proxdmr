@@ -165,22 +165,27 @@ class DockerClient:
 
         return (host_data or "/opt/proxdmr/data"), (net_name or "proxdmr_default")
 
-    def image_exists(self, image_name: str = ASL_IMAGE) -> bool:
+    def get_image_id(self, image_name: str = ASL_IMAGE) -> str:
         if not self.is_available():
-            return False
+            return ""
         try:
-            status, _ = self._request("GET", f"/images/{image_name}/json")
-            return status == 200
+            status, data = self._request("GET", f"/images/{image_name}/json")
+            if status == 200 and isinstance(data, dict):
+                return str(data.get("Id") or "")
         except Exception:
-            return False
+            pass
+        return ""
 
-    def ensure_asl_image(self, image_name: str = ASL_IMAGE) -> bool:
+    def image_exists(self, image_name: str = ASL_IMAGE) -> bool:
+        return bool(self.get_image_id(image_name))
+
+    def ensure_asl_image(self, image_name: str = ASL_IMAGE, force_rebuild: bool = False) -> bool:
         if not self.is_available():
             return False
-        if self.image_exists(image_name):
+        if not force_rebuild and self.image_exists(image_name):
             return True
 
-        logger.info(f"Image {image_name} not found on host. Building on the fly via Docker socket...")
+        logger.info(f"Building ASL3 image {image_name} via Docker socket (force_rebuild={force_rebuild})...")
         import io
         import tarfile
 
@@ -224,7 +229,8 @@ class DockerClient:
                 "Content-Type": "application/x-tar",
                 "Content-Length": str(len(tar_data))
             }
-            conn.request("POST", f"/build?t={image_name}&rm=1", body=tar_data, headers=headers)
+            build_qs = f"/build?t={image_name}&rm=1" + ("&nocache=1&pull=1" if force_rebuild else "")
+            conn.request("POST", build_qs, body=tar_data, headers=headers)
             res = conn.getresponse()
             raw = res.read().decode("utf-8", errors="replace")
             conn.close()
@@ -233,6 +239,9 @@ class DockerClient:
         except Exception as e:
             logger.error(f"Failed to build image {image_name} via Docker socket: {e}")
             return False
+
+    def rebuild_asl_image(self, image_name: str = ASL_IMAGE) -> bool:
+        return self.ensure_asl_image(image_name=image_name, force_rebuild=True)
 
     def create_container(
         self,
@@ -406,21 +415,17 @@ class ASLConfigGenerator:
         proxdmr_secret: str = "proxdmr_secret_iax",
         ami_secret: str = "proxdmr_ami_secret",
         iax_port: int = 4569,
-    ):
+        allow_incoming: bool = True,
+    ) -> str:
+        import hashlib
         os.makedirs(target_dir, exist_ok=True)
-        norm_callsign = (callsign or "N0CALL").upper().strip()
+        clean_node = "".join(c for c in str(node_number or "1999") if c.isdigit()) or "1999"
+        is_public_node = clean_node.isdigit() and int(clean_node) >= 2000 and clean_node not in ("9998", "9999")
+        incoming_active = bool(allow_incoming and is_public_node)
 
-        # 1. rpt.conf
-        rpt_content = f"""; Auto-generated rpt.conf for ProxDMR user node {node_number}
-[general]
-node_lookup_method = dns
-
-[nodes]
-{node_number} = radio@127.0.0.1/{node_number},NONE
-1999 = radio@127.0.0.1/1999,NONE
-9999 = radio@127.0.0.1/1999,NONE
-
-[{node_number}]
+        own_nodes_stanza = ""
+        if clean_node != "1999":
+            own_nodes_stanza = f"""[{clean_node}]
 rxchannel = Local/pseudo
 duplex = 0
 hangtime = 0
@@ -442,7 +447,20 @@ tailsquashedlist =
 tailsquashedtime = 0
 idrecording =
 idtalkover =
+"""
 
+        own_node_map_line = f"{clean_node} = radio@127.0.0.1/{clean_node},NONE\n" if clean_node != "1999" else ""
+
+        # 1. rpt.conf
+        rpt_content = f"""; Auto-generated rpt.conf for ProxDMR user node {clean_node}
+[general]
+node_lookup_method = dns
+
+[nodes]
+{own_node_map_line}1999 = radio@127.0.0.1/1999,NONE
+9999 = radio@127.0.0.1/1999,NONE
+
+{own_nodes_stanza}
 [1999]
 rxchannel = Local/pseudo
 duplex = 0
@@ -500,22 +518,73 @@ amplitude = 4096
 idpause = 500
 yawk = 1
 """
-        with open(os.path.join(target_dir, "rpt.conf"), "w", encoding="utf-8") as f:
+        with open(os.path.join(target_dir, "rpt.conf"), "w", encoding="utf-8", newline="\n") as f:
             f.write(rpt_content)
 
-        # 2. iax.conf
-        reg_stanza = ""
-        if node_password:
-            reg_stanza = f"register => {node_number}:{node_password}@register.allstarlink.org\n"
+        # 2. rpt_http_registrations.conf (ASL3 native HTTPS registration; replaces deprecated IAX register =>)
+        http_reg_line = ""
+        if node_password and is_public_node:
+            http_reg_line = f"register => {clean_node}:{node_password}@register.allstarlink.org\n"
+        http_reg_content = f"""; Auto-generated ASL3 HTTP registration for node {clean_node}
+[general]
+register_interval = 180
 
-        iax_content = f"""; Auto-generated iax.conf for ProxDMR user node {node_number}
+[registrations]
+{http_reg_line}"""
+        with open(os.path.join(target_dir, "rpt_http_registrations.conf"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(http_reg_content)
+
+        # 3. iax.conf (NO deprecated register =>; [radio] & [allstar-public] controlled by incoming_active)
+        if incoming_active:
+            radio_and_public_iax = """[radio]
+type = user
+context = radio-secure
+disallow = all
+allow = ulaw
+allow = adpcm
+allow = gsm
+allow = slin
+codecpriority = host
+jitterbuffer = yes
+transfer = no
+requirecalltoken = no
+
+[allstar-public]
+type = user
+context = allstar-public
+auth = md5
+secret = allstar
+disallow = all
+allow = ulaw
+allow = adpcm
+allow = gsm
+codecpriority = host
+transfer = no
+requirecalltoken = no
+"""
+        else:
+            radio_and_public_iax = """[radio]
+type = friend
+context = radio-secure
+auth = plaintext
+disallow = all
+allow = ulaw
+allow = slin
+host = 127.0.0.1
+jitterbuffer = no
+transfer = no
+requirecalltoken = no
+"""
+
+        iax_content = f"""; Auto-generated iax.conf for ProxDMR user node {clean_node}
 [general]
 bindport = 4569
 bindaddr = 0.0.0.0
 disallow = all
+allow = ulaw
+allow = adpcm
 allow = g726aal2
 allow = gsm
-allow = ulaw
 jitterbuffer = yes
 forcejitterbuffer = yes
 maxjitterbuffer = 300
@@ -524,7 +593,7 @@ maxjitterinterps = 15
 delayreject = yes
 autokill = 9000
 calltokenoptional = 0.0.0.0/0.0.0.0
-{reg_stanza}
+
 [proxdmr]
 type = friend
 context = iaxrpt
@@ -537,41 +606,130 @@ jitterbuffer = no
 transfer = no
 requirecalltoken = no
 
-[radio]
-type = friend
-context = radio-secure
-auth = plaintext
-disallow = all
-allow = ulaw
-allow = slin
-host = 127.0.0.1
-jitterbuffer = no
-transfer = no
-requirecalltoken = no
-"""
-        with open(os.path.join(target_dir, "iax.conf"), "w", encoding="utf-8") as f:
+{radio_and_public_iax}"""
+        with open(os.path.join(target_dir, "iax.conf"), "w", encoding="utf-8", newline="\n") as f:
             f.write(iax_content)
 
-        # 3. extensions.conf
-        ext_content = f"""; Auto-generated extensions.conf for ProxDMR user node {node_number}
+        # 4. Pre-connect anti-bridging & peer-verification helper script (/etc/asterisk/asl_incoming_preempt.sh)
+        preempt_script = f"""#!/bin/bash
+# Zero-Overlap Anti-Bridging Preemption Guard for ProxDMR ASL3 Node {clean_node}
+MODE="$1"
+OWN_NODE="{clean_node}"
+PEER_IP="$(printf '%s' "$2" | tr -cd '0-9.')"
+CALLER_NUM="$(printf '%s' "$3" | tr -cd '0-9')"
+
+if [ "$PEER_IP" = "127.0.0.1" ] || [ -z "$PEER_IP" ]; then
+    exit 0
+fi
+
+# For incoming node-to-node calls ([radio-secure]), verify peer IP matches DNS nodes.allstarlink.org BEFORE dropping current link
+if [ "$MODE" = "node" ]; then
+    if [ -z "$CALLER_NUM" ] || [ "$CALLER_NUM" -lt 2000 ] 2>/dev/null; then
+        exit 1
+    fi
+    LOOKUP_OUT="$(/usr/sbin/asterisk -rx "rpt lookup ${{CALLER_NUM}}" 2>/dev/null || true)"
+    if ! printf '%s' "$LOOKUP_OUT" | grep -q "@${{PEER_IP}}"; then
+        exit 1
+    fi
+fi
+
+# Disconnect any active outbound/inbound app_rpt links BEFORE the new caller joins Rpt() (0ms overlap!)
+/usr/sbin/asterisk -rx "rpt cmd ${{OWN_NODE}} ilink 6" >/dev/null 2>&1 || true
+/usr/sbin/asterisk -rx "rpt fun ${{OWN_NODE}} *76" >/dev/null 2>&1 || true
+
+# Hang up any OTHER external IAX2 channels (preserving local proxdmr bridge & the incoming caller's IP)
+/usr/sbin/asterisk -rx "iax2 show channels" 2>/dev/null | while read -r line; do
+    case "$line" in
+        IAX2/*)
+            CHAN="$(printf '%s' "$line" | awk '{{print $1}}')"
+            case "$line" in
+                *proxdmr*|*127.0.0.1*|*172.*) continue ;;
+            esac
+            if [ -n "$PEER_IP" ] && printf '%s' "$line" | grep -q "$PEER_IP"; then
+                continue
+            fi
+            /usr/sbin/asterisk -rx "channel request hangup ${{CHAN}}" >/dev/null 2>&1 || true
+            ;;
+    esac
+done
+
+sleep 0.22
+exit 0
+"""
+        preempt_path = os.path.join(target_dir, "asl_incoming_preempt.sh")
+        with open(preempt_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(preempt_script)
+        try:
+            os.chmod(preempt_path, 0o755)
+        except Exception:
+            pass
+
+        # 5. extensions.conf (with ASL002 AppAuth & Zero-Overlap Preemption when incoming_active=True)
+        iaxrpt_own_ext = (
+            f"exten => {clean_node},1,Set(CALLERID(num)=LOCAL_PROXDMR)\n"
+            f"same => n,Set(CALLERID(name)=LOCAL_PROXDMR)\n"
+            f"same => n,Rpt({clean_node},X)\n"
+            f"same => n,Hangup()\n"
+        ) if clean_node != "1999" else ""
+        if incoming_active:
+            radio_and_public_ext = f"""[radio-secure]
+exten => 1999,1,Rpt(1999)
+same => n,Hangup()
+exten => {clean_node},1,GotoIf($["${{CHANNEL(peerip)}}" = "127.0.0.1"]?connect)
+same => n,Set(CLEAN_NUM=${{FILTER(0-9,${{CALLERID(num)}})}})
+same => n,Set(CLEAN_IP=${{FILTER(0-9.,${{CHANNEL(peerip)}})}})
+same => n,System(/bin/bash /etc/asterisk/asl_incoming_preempt.sh node ${{CLEAN_IP}} ${{CLEAN_NUM}})
+same => n,GotoIf($["${{SYSTEMSTATUS}}" != "SUCCESS"]?hangit)
+same => n(connect),Rpt({clean_node})
+same => n(hangit),Hangup()
+
+[allstar-public]
+exten => s,1,Ringing()
+same => n,Set(TOKEN=${{CUT(CALLERID(name),/,1)}})
+same => n,Set(CALLSIGN=${{TOUPPER(${{CUT(CALLERID(name),/,2)}})}})
+same => n,Set(RESP=${{CURL(https://api.allstarlink.org/v1/appauth/validate?t=${{TOKEN}}&u=${{CALLSIGN}})}})
+same => n,GotoIf($["${{RESP:0:1}}" = "?"]?hangit)
+same => n,GotoIf($["${{RESP:0:1}}" = ""]?hangit)
+same => n,GotoIf($["${{RESP:0:5}}" != "OHYES"]?hangit)
+same => n,Set(RCALLSIGN=${{RESP:5}})
+same => n,ExecIf($["${{CALLSIGN}}" = ""]?Set(CALLSIGN=${{RCALLSIGN}}))
+same => n,GotoIf($["${{RCALLSIGN}}" != "${{CALLSIGN}}"]?hangit)
+same => n,Set(CLEAN_IP=${{FILTER(0-9.,${{CHANNEL(peerip)}})}})
+same => n,System(/bin/bash /etc/asterisk/asl_incoming_preempt.sh appauth ${{CLEAN_IP}} 0)
+same => n,Set(CALLERID(name)=${{CALLSIGN}})
+same => n,Set(CALLERID(num)=0)
+same => n,Wait(1)
+same => n,Playback(rpt/connected-to&rpt/node,noanswer)
+same => n,SayDigits({clean_node})
+same => n,Rpt({clean_node},X)
+same => n,Hangup()
+same => n(hangit),Answer()
+same => n,Wait(1)
+same => n,Hangup()
+exten => 9999,1,Goto(allstar-public,s,1)
+"""
+        else:
+            own_radio_ext = f"exten => {clean_node},1,Rpt({clean_node})\n" if clean_node != "1999" else ""
+            radio_and_public_ext = f"""[radio-secure]
+{own_radio_ext}exten => 1999,1,Rpt(1999)
+"""
+
+        ext_content = f"""; Auto-generated extensions.conf for ProxDMR user node {clean_node}
 [general]
 static = yes
 writeprotect = yes
 
 [iaxrpt]
-exten => {node_number},1,Rpt({node_number},X)
-same => n,Hangup()
-exten => 1999,1,Rpt(1999,X)
+{iaxrpt_own_ext}exten => 1999,1,Set(CALLERID(num)=LOCAL_PROXDMR)
+same => n,Set(CALLERID(name)=LOCAL_PROXDMR)
+same => n,Rpt(1999,X)
 same => n,Hangup()
 
-[radio-secure]
-exten => {node_number},1,Rpt({node_number})
-exten => 1999,1,Rpt(1999)
-"""
-        with open(os.path.join(target_dir, "extensions.conf"), "w", encoding="utf-8") as f:
+{radio_and_public_ext}"""
+        with open(os.path.join(target_dir, "extensions.conf"), "w", encoding="utf-8", newline="\n") as f:
             f.write(ext_content)
 
-        # 4. manager.conf
+        # 6. manager.conf
         mgr_content = f"""; Auto-generated manager.conf for ProxDMR AMI control
 [general]
 enabled = yes
@@ -583,8 +741,12 @@ secret = {ami_secret}
 read = system,call,log,verbose,command,agent,user,config
 write = system,call,log,verbose,command,agent,user,config
 """
-        with open(os.path.join(target_dir, "manager.conf"), "w", encoding="utf-8") as f:
+        with open(os.path.join(target_dir, "manager.conf"), "w", encoding="utf-8", newline="\n") as f:
             f.write(mgr_content)
+
+        sig_raw = "\n---\n".join([rpt_content, http_reg_content, iax_content, preempt_script, ext_content, mgr_content])
+        sig_hash = hashlib.sha256(sig_raw.encode("utf-8")).hexdigest()[:24]
+        return sig_hash
 
 
 class ASLContainerManager:
@@ -799,26 +961,42 @@ class ASLContainerManager:
         node_password: str = "",
         callsign: str = "",
         proxdmr_secret: str = "proxdmr_secret_iax",
-        ami_secret: str = "proxdmr_ami_secret"
+        ami_secret: str = "proxdmr_ami_secret",
+        allow_incoming: bool = True,
     ) -> Dict[str, Any]:
         key = self._instance_key(user_id, node_number)
         name = self._container_name(key)
-        logger.info(f"Starting ASL3 instance {name} for node {node_number}")
+        logger.info(f"Starting ASL3 instance {name} for node {node_number} (allow_incoming={allow_incoming})")
 
         # 1. Выделение портов
         iax_port, ami_port = self.port_pool.allocate(key, docker_client=self.docker)
 
         # 2. Локальная директория конфигов (внутри контейнера proxdmr или хоста)
         inst_dir = os.path.join(INSTANCES_DIR, key)
-        ASLConfigGenerator.generate_configs(
+        sig_file = os.path.join(inst_dir, "config_signature.txt")
+        prev_sig = ""
+        if os.path.isfile(sig_file):
+            try:
+                with open(sig_file, "r", encoding="utf-8") as f:
+                    prev_sig = f.read().strip()
+            except Exception:
+                prev_sig = ""
+
+        new_sig = ASLConfigGenerator.generate_configs(
             target_dir=inst_dir,
             node_number=node_number,
             node_password=node_password,
             callsign=callsign,
             proxdmr_secret=proxdmr_secret,
             ami_secret=ami_secret,
-            iax_port=iax_port
+            iax_port=iax_port,
+            allow_incoming=allow_incoming,
         )
+        try:
+            with open(sig_file, "w", encoding="utf-8") as f:
+                f.write(new_sig)
+        except Exception:
+            pass
 
         # Путь директории на хосте для bind-mount и имя сети
         host_data_dir, network_name = self.docker.resolve_host_environment()
@@ -837,20 +1015,46 @@ class ASLContainerManager:
 
         # Ensure image is present or built
         self.docker.ensure_asl_image()
+        target_image_id = self.docker.get_image_id(ASL_IMAGE)
+
+        required_dests = {
+            "/etc/asterisk/rpt.conf",
+            "/etc/asterisk/rpt_http_registrations.conf",
+            "/etc/asterisk/iax.conf",
+            "/etc/asterisk/extensions.conf",
+            "/etc/asterisk/manager.conf",
+            "/etc/asterisk/asl_incoming_preempt.sh",
+        }
 
         with self._get_proc_lock(user_id, node_number):
-            # 3. Проверка существующего контейнера
+            # 3. Проверка существующего контейнера и актуальности его маунтов / образа
             existing = self.docker.inspect_container(name)
+            if existing:
+                mounted_dests = {str(m.get("Destination") or "") for m in (existing.get("Mounts") or [])}
+                existing_image_id = str(existing.get("Image") or "")
+                needs_recreate = (
+                    not required_dests.issubset(mounted_dests)
+                    or (target_image_id and existing_image_id and existing_image_id != target_image_id)
+                )
+                if needs_recreate:
+                    logger.info(f"Recreating ASL3 container {name} to apply updated ASL3 image / HTTP-reg & AppAuth mounts")
+                    self.docker.remove_container(name, force=True)
+                    existing = None
+
             if existing:
                 self.docker.update_container_resources(name, nano_cpus=800000000)
                 if existing.get("State", {}).get("Running"):
-                    logger.info(f"Container {name} is already running. Restarting on server startup/connect to clear stale sessions...")
+                    sig_changed = (prev_sig != new_sig)
+                    if not sig_changed:
+                        self.wait_until_ready(user_id, node_number, timeout=4.0)
+                        return self.get_instance_status(user_id, node_number)
+                    logger.info(f"Container {name} config changed (sig_changed=True). Restarting to apply updated config...")
                     try:
                         restarted = self.docker.restart_container(name, timeout=2)
                         if not restarted:
                             self.docker.stop_container(name, timeout=2)
                             self.docker.start_container(name)
-                        logger.info(f"Container {name} restarted successfully on server startup/connect")
+                        logger.info(f"Container {name} restarted successfully")
                         self.wait_until_ready(user_id, node_number, timeout=8.0)
                         return self.get_instance_status(user_id, node_number)
                     except Exception as e:
@@ -867,9 +1071,11 @@ class ASLContainerManager:
             # 4. Создание контейнера
             binds = [
                 f"{host_inst_dir}/rpt.conf:/etc/asterisk/rpt.conf:ro",
+                f"{host_inst_dir}/rpt_http_registrations.conf:/etc/asterisk/rpt_http_registrations.conf:ro",
                 f"{host_inst_dir}/iax.conf:/etc/asterisk/iax.conf:ro",
                 f"{host_inst_dir}/extensions.conf:/etc/asterisk/extensions.conf:ro",
-                f"{host_inst_dir}/manager.conf:/etc/asterisk/manager.conf:ro"
+                f"{host_inst_dir}/manager.conf:/etc/asterisk/manager.conf:ro",
+                f"{host_inst_dir}/asl_incoming_preempt.sh:/etc/asterisk/asl_incoming_preempt.sh:ro",
             ]
             port_bindings = {
                 "4569/udp": [{"HostPort": str(iax_port)}],
@@ -1595,6 +1801,8 @@ class ASLContainerManager:
             output = self._get_xnode_output(user_id, node_number, ttl=0.35)
             alinks_line = ""
             live_peer_nodes: set = set()
+            local_bridge_peers: set = set()
+            external_callsign_peers: set = set()
             has_peer_rows = False
             own_clean = str(node_number or "").strip()
             for raw_line in (output or "").splitlines():
@@ -1604,10 +1812,19 @@ class ASLContainerManager:
                 if line.startswith("RPT_ALINKS="):
                     alinks_line = line.split("=", 1)[1].strip()
                 elif ("ESTABLISHED" in line or "CONNECTING" in line) and not line.startswith("Peer"):
-                    has_peer_rows = True
                     p_parts = line.split()
-                    if p_parts and p_parts[0].isdigit() and p_parts[0] != own_clean:
-                        live_peer_nodes.add(p_parts[0])
+                    if not p_parts:
+                        continue
+                    p_id = p_parts[0].strip()
+                    p_ip = p_parts[1].strip() if len(p_parts) >= 2 else ""
+                    if not p_id.isdigit() and (p_ip.startswith("127.") or p_ip.startswith("172.")):
+                        local_bridge_peers.add(p_id.upper())
+                        continue
+                    has_peer_rows = True
+                    if p_id.isdigit() and p_id != own_clean:
+                        live_peer_nodes.add(p_id)
+                    elif not p_id.isdigit():
+                        external_callsign_peers.add(p_id.upper())
 
             if alinks_line:
                 # Пример: 3,51010RU,2143RU,<CALLSIGN>TU
@@ -1616,7 +1833,7 @@ class ASLContainerManager:
                     token = token.strip()
                     if not token:
                         continue
-                    if any(p in token.upper() for p in ("LOCAL", "WEB", "PSEUDO", "N0CALL")):
+                    if any(p in token.upper() for p in ("LOCAL", "PROXDMR", "WEB", "PSEUDO", "N0CALL")):
                         continue
 
                     import re
@@ -1643,11 +1860,43 @@ class ASLContainerManager:
                                 "mode": mode_flag,
                                 "direction": direction,
                                 "flag": flag,
+                                "callsign": info.get("callsign") or "",
+                                "name": info.get("name") or "",
+                                "city": info.get("city") or "",
+                                "frequency": info.get("frequency") or "",
+                                "ctcss": info.get("ctcss") or "",
+                                "lat": info.get("lat"),
+                                "lon": info.get("lon"),
                                 "clients": 1,
                                 "keyed": is_keyed,
                                 "connecting": is_connecting,
                                 "status": "connecting" if is_connecting else "established"
                             })
+                        continue
+
+                    m_cs = re.match(r"^([A-Z0-9]{3,12})([TRCtrc])([UKDukd])$", token.upper())
+                    if m_cs:
+                        cs_clean = m_cs.group(1)
+                        if cs_clean in local_bridge_peers or (external_callsign_peers and cs_clean not in external_callsign_peers):
+                            continue
+                        if not external_callsign_peers and has_peer_rows:
+                            continue
+                        mode_char = m_cs.group(2)
+                        keyed_char = m_cs.group(3)
+                        from allstar_directory import detect_country_flag
+                        _, flag = detect_country_flag(cs_clean, "", cs_clean)
+                        links.append({
+                            "node": cs_clean,
+                            "callsign": cs_clean,
+                            "name": f"{cs_clean} (AppAuth)",
+                            "mode": "*3" if mode_char == "T" else "*2",
+                            "direction": "IN",
+                            "flag": flag or "📱",
+                            "clients": 1,
+                            "keyed": (keyed_char == "K"),
+                            "connecting": (mode_char == "C"),
+                            "status": "connecting" if mode_char == "C" else "established"
+                        })
 
             if not links:
                 lstats_output = self.execute_asterisk_cmd(user_id, node_number, f"rpt lstats {node_number}")
@@ -1709,6 +1958,8 @@ class ASLContainerManager:
             links_line = ""
 
             has_peer_rows = False
+            local_bridge_peers: set = set()
+            external_callsign_peers: Dict[str, Dict[str, str]] = {}
             for raw_line in (output or "").splitlines():
                 line = raw_line.strip()
                 if not line:
@@ -1718,13 +1969,25 @@ class ASLContainerManager:
                 elif line.startswith("RPT_LINKS="):
                     links_line = line.split("=", 1)[1].strip()
                 elif ("ESTABLISHED" in line or "CONNECTING" in line) and not line.startswith("Peer"):
-                    has_peer_rows = True
                     parts = line.split()
-                    if len(parts) >= 5 and parts[0].isdigit() and parts[0] != own_clean:
-                        p_node = parts[0]
-                        uptime_map[p_node] = {
-                            "ip": parts[1] if parts[1] != "(null)" else "",
+                    if not parts:
+                        continue
+                    p_id = parts[0].strip()
+                    p_ip = parts[1].strip() if len(parts) >= 2 and parts[1] != "(null)" else ""
+                    if not p_id.isdigit() and (p_ip.startswith("127.") or p_ip.startswith("172.")):
+                        local_bridge_peers.add(p_id.upper())
+                        continue
+                    has_peer_rows = True
+                    if len(parts) >= 5 and p_id.isdigit() and p_id != own_clean:
+                        uptime_map[p_id] = {
+                            "ip": p_ip,
                             "direction": parts[-3] if len(parts) >= 6 else "OUT",
+                            "uptime": parts[-2],
+                            "state": parts[-1],
+                        }
+                    elif len(parts) >= 5 and not p_id.isdigit():
+                        external_callsign_peers[p_id.upper()] = {
+                            "ip": p_ip,
                             "uptime": parts[-2],
                             "state": parts[-1],
                         }
@@ -1735,7 +1998,7 @@ class ASLContainerManager:
                     token = token.strip()
                     if not token:
                         continue
-                    if any(p in token.upper() for p in ("LOCAL", "WEB", "PSEUDO", "N0CALL")):
+                    if any(p in token.upper() for p in ("LOCAL", "PROXDMR", "WEB", "PSEUDO", "N0CALL")):
                         continue
                     m = re.match(r"^(\d+)([TRCtrc])?([UKDukd])?$", token)
                     if m:
@@ -1768,6 +2031,10 @@ class ASLContainerManager:
                             "location": info.get("location") or "",
                             "city": info.get("city") or "",
                             "country": info.get("country") or "",
+                            "frequency": info.get("frequency") or "",
+                            "ctcss": info.get("ctcss") or "",
+                            "lat": info.get("lat"),
+                            "lon": info.get("lon"),
                             "clients": 1,
                             "keyed": is_keyed,
                             "connecting": is_connecting,
@@ -1778,6 +2045,48 @@ class ASLContainerManager:
                         direct_map[node_clean] = item
                         if is_keyed and node_clean not in keyed_nodes:
                             keyed_nodes.append(node_clean)
+                        continue
+
+                    m_cs = re.match(r"^([A-Z0-9]{3,12})([TRCtrc])([UKDukd])$", token.upper())
+                    if m_cs:
+                        cs_clean = m_cs.group(1)
+                        if cs_clean in local_bridge_peers or (external_callsign_peers and cs_clean not in external_callsign_peers):
+                            continue
+                        if not external_callsign_peers and has_peer_rows:
+                            continue
+                        cs_meta = external_callsign_peers.get(cs_clean, {})
+                        mode_char = m_cs.group(2)
+                        keyed_char = m_cs.group(3)
+                        is_keyed = (keyed_char == "K")
+                        from allstar_directory import detect_country_flag
+                        det_country, det_flag = detect_country_flag(cs_clean, "", cs_clean)
+                        item = {
+                            "node": cs_clean,
+                            "mode": "*3" if mode_char == "T" else "*2",
+                            "link_type": "TRX" if mode_char == "T" else "MON",
+                            "direction": "IN",
+                            "uptime": cs_meta.get("uptime", ""),
+                            "ip": cs_meta.get("ip", ""),
+                            "flag": det_flag or "📱",
+                            "callsign": cs_clean,
+                            "name": f"{cs_clean} (AppAuth)",
+                            "location": "Incoming AppAuth",
+                            "city": "",
+                            "country": det_country,
+                            "frequency": "",
+                            "ctcss": "",
+                            "lat": None,
+                            "lon": None,
+                            "clients": 1,
+                            "keyed": is_keyed,
+                            "connecting": (mode_char == "C"),
+                            "is_hub": False,
+                            "status": "connecting" if mode_char == "C" else "established",
+                        }
+                        links.append(item)
+                        direct_map[cs_clean] = item
+                        if is_keyed and cs_clean not in keyed_nodes:
+                            keyed_nodes.append(cs_clean)
 
             seen_hub: set = set()
             raw_tokens: List[str] = []
@@ -1854,6 +2163,10 @@ class ASLContainerManager:
                         "location": info.get("location") or "",
                         "city": info.get("city") or "",
                         "country": info.get("country") or "",
+                        "frequency": info.get("frequency") or "",
+                        "ctcss": info.get("ctcss") or "",
+                        "lat": info.get("lat"),
+                        "lon": info.get("lon"),
                         "keyed": is_keyed,
                         "connecting": is_connecting,
                         "is_hub": False,

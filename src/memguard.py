@@ -22,14 +22,61 @@ HEARTBEAT_INTERVAL_SEC = 30        # запись heartbeat каждые 30 се
 HISTORY_LEN = 288                  # 24 часа истории (288 × 5 мин)
 WARN_RSS_MB = 1500.0               # абсолютный порог предупреждения
 GROWTH_WINDOW = 12                 # окно тренда: 12 замеров = 1 час
-GROWTH_WARN_MB = 1200.0            # Trend window threshold in MB (adjusted for on-demand AI/PyTorch ~1GB)
+GROWTH_WARN_MB = 300.0             # дефолт порога утечки (перекрывается alerts.json -> thresholds.leak_mb_per_hour)
+MODEL_LOAD_GRACE_SEC = 360.0       # пауза сброса базовой линии тренда после загрузки ML-модели (6 мин)
+MIN_RISING_STEP_MB = 3.0           # минимальный шаг (МБ), считающийся реальным ростом, а не шумом
 
 _start_ts = time.time()
 _started_at_iso = datetime.now(timezone.utc).isoformat()
+_trend_baseline_ts: float = _start_ts + 900.0
 _samples: Deque[Tuple[float, float]] = deque(maxlen=HISTORY_LEN)
 _warnings: Deque[Dict[str, Any]] = deque(maxlen=20)
 _task: Optional[asyncio.Task] = None
 _data_dir: Optional[Path] = None
+
+
+def notify_model_loaded(name: str = "") -> None:
+    """Сдвигает базовую линию детектора утечек после ленивой загрузки тяжёлой ML-модели."""
+    global _trend_baseline_ts
+    now = time.time()
+    new_baseline = now + MODEL_LOAD_GRACE_SEC
+    if new_baseline > _trend_baseline_ts:
+        _trend_baseline_ts = new_baseline
+    logger.info(
+        "[MEMGUARD] Baseline shifted +%ss after ML model load (%s)",
+        int(MODEL_LOAD_GRACE_SEC),
+        name or "unknown",
+    )
+
+
+def read_leak_threshold_mb(data_dir: Optional[Path] = None) -> float:
+    """Читает пользовательский порог thresholds.leak_mb_per_hour из alerts.json."""
+    candidates = []
+    if data_dir is not None:
+        candidates.append(Path(data_dir) / "alerts.json")
+    if _data_dir is not None:
+        candidates.append(Path(_data_dir) / "alerts.json")
+    candidates.append(get_default_data_dir() / "alerts.json")
+    candidates.append(Path("/data/alerts.json"))
+
+    seen = set()
+    for p in candidates:
+        sp = str(p)
+        if sp in seen:
+            continue
+        seen.add(sp)
+        try:
+            if p.is_file():
+                with open(p, "r", encoding="utf-8") as f:
+                    cfg = json.load(f)
+                thresholds = cfg.get("thresholds") if isinstance(cfg, dict) else None
+                if isinstance(thresholds, dict) and thresholds.get("leak_mb_per_hour") is not None:
+                    val = float(thresholds["leak_mb_per_hour"])
+                    if val >= 50.0:
+                        return round(val, 1)
+        except Exception:
+            continue
+    return GROWTH_WARN_MB
 
 
 def get_default_data_dir() -> Path:
@@ -88,19 +135,32 @@ def get_samples() -> list:
 
 
 def growth_over_window_mb() -> float:
-    """Прирост RSS за последние GROWTH_WINDOW замеров (монотонный рост после 15 мин прогрева)."""
-    warm_samples = [(ts, rss) for ts, rss in _samples if (ts - _start_ts) >= 900.0]
+    """Устойчивый монотонный прирост RSS за последний час (с фильтрацией разовых ступенек ML и шума)."""
+    baseline_ts = max(_start_ts + 900.0, _trend_baseline_ts)
+    warm_samples = [(ts, rss) for ts, rss in _samples if ts >= baseline_ts]
     if len(warm_samples) < GROWTH_WINDOW + 1:
         return 0.0
     window = warm_samples[-(GROWTH_WINDOW + 1):]
     values = [v for _, v in window]
-    if min(values) < values[0] - 1.0:
+    total_growth = values[-1] - values[0]
+    if total_growth <= 0.0:
         return 0.0
-    # Проверяем, что рост действительно монотонный (не менее 8 повышений из 12 шагов)
-    rising_steps = sum(1 for i in range(1, len(values)) if values[i] > values[i - 1] + 0.5)
+    if min(values) < values[0] - 5.0:
+        return 0.0
+
+    deltas = [values[i] - values[i - 1] for i in range(1, len(values))]
+    # Считаем только значимые шаги роста (>= MIN_RISING_STEP_MB), отсекая рабочий шум < 3 МБ
+    rising_steps = sum(1 for d in deltas if d >= MIN_RISING_STEP_MB)
     if rising_steps < 8:
         return 0.0
-    return round(values[-1] - values[0], 1)
+
+    # Защита от разовой ступеньки (напр., подгрузка модели/кэша): если 1 шаг дал >55% всего прироста,
+    # вычитаем этот скачок и оцениваем только оставшийся устойчивый рост.
+    max_step = max(deltas) if deltas else 0.0
+    if max_step > total_growth * 0.55:
+        sustained = total_growth - max_step
+        return round(max(0.0, sustained), 1)
+    return round(total_growth, 1)
 
 
 def write_heartbeat(data_dir: Optional[Path] = None) -> None:
@@ -120,7 +180,8 @@ def write_heartbeat(data_dir: Optional[Path] = None) -> None:
     rss = read_rss_mb()
     limit = read_cgroup_limit_mb()
     growth = growth_over_window_mb()
-    leak_suspected = bool(growth >= GROWTH_WARN_MB)
+    leak_thresh = read_leak_threshold_mb(target_dir)
+    leak_suspected = bool(growth >= leak_thresh)
 
     payload = {
         "ts": int(time.time()),
@@ -130,6 +191,7 @@ def write_heartbeat(data_dir: Optional[Path] = None) -> None:
         "limit_mb": limit,
         "leak_suspected": leak_suspected,
         "leak_growth_mb": growth,
+        "leak_threshold_mb": leak_thresh,
         "warnings": list(_warnings),
     }
 
@@ -200,9 +262,10 @@ async def _loop():
                         logger.warning(f"[MEMGUARD] RSS {rss} MB >= 85% container limit {limit} MB")
                         record_warning(f"[MEMGUARD] {msg}")
                     growth = growth_over_window_mb()
-                    if growth >= GROWTH_WARN_MB:
+                    leak_thresh = read_leak_threshold_mb()
+                    if growth >= leak_thresh:
                         msg = _tr("memguard.growth_warn", fallback="Possible leak: +{growth} MB over the last hour", growth=growth)
-                        logger.warning(f"[MEMGUARD] Possible leak: +{growth} MB over 1h")
+                        logger.warning(f"[MEMGUARD] Possible leak: +{growth} MB over 1h (threshold={leak_thresh} MB)")
                         record_warning(f"[MEMGUARD] {msg}")
 
             write_heartbeat()

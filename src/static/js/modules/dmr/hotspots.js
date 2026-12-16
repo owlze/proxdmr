@@ -6,8 +6,8 @@
 
 import { safeEscapeHtml, escapeHtml, isoToEmoji, getLocalizedCountryName, getCountryInfo, getFlagBadgeHtml, getCleanTgDesc, getHotspotNetworkType } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
-import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.614';
-import { openBmBenchmarkModal } from './bm-benchmark.js?v=2.9.842';
+import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.857';
+import { openBmBenchmarkModal } from './bm-benchmark.js?v=2.9.860';
 import { openBmTgStaticModal, dropDynamicTGs } from './bm-static-manager.js?v=2.9.798';
 import {
   cycleHotspotPan,
@@ -35,7 +35,7 @@ import {
   setupCaptionBoxLongPress,
   ensureCaptionFontControls,
   setupCaptionBoxPinchZoom
-} from './transcriber.js?v=2.9.841';
+} from './transcriber.js?v=2.9.867';
 import {
   startTransmission,
   stopTransmission,
@@ -47,17 +47,31 @@ import {
   getHotspotPttMode,
   checkPttConnectionStatus,
   notifyPttConnectionBlocked
-} from '../ptt/engine.js?v=2.9.842';
+} from '../ptt/engine.js?v=2.9.860';
 import { wireCardStatusInteractions, renderHotspotAuxStatusBadge, checkBmApiStatus, updateHotspotGwStatus, triggerHotspotGwAction, isHotspotGwDisconnected } from '../network/watchdog.js?v=2.9.765';
 
 const isYsfOnlineStatus = (status) => {
   const u = String(status || "").trim().toUpperCase();
   return Boolean(u && u !== "STANDBY" && u !== "DISCONNECTED" && u !== "OFFLINE" && u !== "ERROR" && u !== "AUTH_FAILED");
 };
-import { getDmrNetworkProfile, getNetworkServersList, renderNetworkBadgeElement, updateCardNetworkBadge, refreshFreeDmrServers, refreshAdnServers, refreshDmrPlusServers, refreshYsfServers, refreshM17Servers, refreshDstarServers, refreshSvxServers, sortServersForDropdown, getBmServerInfo, resolveCardMasterInfo, inferCountryFromDomain } from './bm-banner.js?v=2.9.842';
-import { getServerCollectionValue, hasServerCollectionKey, setServerCollectionKey, deleteServerCollectionKey } from '../settings/sync.js?v=2.9.841';
+import { getDmrNetworkProfile, getNetworkServersList, renderNetworkBadgeElement, updateCardNetworkBadge, refreshFreeDmrServers, refreshAdnServers, refreshDmrPlusServers, refreshYsfServers, refreshM17Servers, refreshDstarServers, refreshSvxServers, sortServersForDropdown, getBmServerInfo, resolveCardMasterInfo, inferCountryFromDomain } from './bm-banner.js?v=2.9.863';
 import { checkServerApkUpdate, updateApkUpdateUI } from '../core/updater.js?v=2.9.711';
 import { showLongPressEffect } from '../ui/long-press.js?v=2.9.711';
+
+const getServerCollectionValue = (...args) =>
+  (typeof window !== "undefined" && typeof window.getServerCollectionValue === "function")
+    ? window.getServerCollectionValue(...args)
+    : undefined;
+const hasServerCollectionKey = (...args) =>
+  Boolean(typeof window !== "undefined" && typeof window.hasServerCollectionKey === "function" && window.hasServerCollectionKey(...args));
+const setServerCollectionKey = (...args) =>
+  (typeof window !== "undefined" && typeof window.setServerCollectionKey === "function")
+    ? window.setServerCollectionKey(...args)
+    : undefined;
+const deleteServerCollectionKey = (...args) =>
+  (typeof window !== "undefined" && typeof window.deleteServerCollectionKey === "function")
+    ? window.deleteServerCollectionKey(...args)
+    : undefined;
 
 // Accessors for app functions and state
 const resolveHotspotId = (id) => (window.resolveHotspotId ? window.resolveHotspotId(id) : id);
@@ -511,7 +525,13 @@ export function triggerAddNewHotspot() {
       auto_tg_bm: true,
       auto_record: true,
       allstar_node: "1999",
+      allstar_mode: "node",
+      allstar_portal_password: "",
       allstar_always_online: true,
+      allstar_allow_incoming: true,
+      allstar_show_freq: false,
+      allstar_show_tone: false,
+      allstar_show_distance: false,
       hidden: shouldBeHidden
     });
     if (shouldBeHidden) {
@@ -1969,9 +1989,14 @@ function setupActiveLinkChipHandlers(linksBar, cid, targetHs, card) {
 }
 
 
+let _aslClientStatsCooldownUntilMs = 0;
+
 export async function fetchDirectAslNodeStats(nodeStr) {
   const n = String(nodeStr || "").trim();
   if (!n || !/^\d+$/.test(n) || n === "1999" || n === "9998" || n === "9999") {
+    return null;
+  }
+  if (Date.now() < _aslClientStatsCooldownUntilMs) {
     return null;
   }
   const controller = new AbortController();
@@ -1982,6 +2007,10 @@ export async function fetchDirectAslNodeStats(nodeStr) {
       headers: { "Accept": "application/json" }
     });
     clearTimeout(timeoutId);
+    if (res.status === 429) {
+      _aslClientStatsCooldownUntilMs = Date.now() + 120000;
+      return null;
+    }
     if (!res.ok) return null;
     const json = await res.json();
     const data = (json && (json.stats?.data || json.stats || json.data)) || {};
@@ -2069,8 +2098,11 @@ export async function processDirectStatsQueue(nodesList, card, targetHs) {
         console.debug(`[ALLSTAR] Direct stats error for #${n}:`, err);
       }
 
-      // Sequential pacing with random delay 250-1000 ms strictly per user instruction
-      const delay = Math.floor(250 + Math.random() * 750);
+      if (Date.now() < _aslClientStatsCooldownUntilMs) {
+        break;
+      }
+      // Official AllStarLink Stats API rate limit is 30 requests/minute/IP total -> pace at 2250..2850 ms (~23 req/min)
+      const delay = Math.floor(2250 + Math.random() * 600);
       await new Promise(r => setTimeout(r, delay));
     }
   } finally {
@@ -2188,8 +2220,14 @@ export function formatAslProcMessage(data) {
   const node = data.node || "";
   const mode = data.mode || "*2";
   const ip = data.ip || "";
+  if (data.text) {
+    return String(data.text)
+      .replace(/\{node\}/g, node)
+      .replace(/\{mode\}/g, mode)
+      .replace(/\{ip\}/g, ip);
+  }
   const key = "asl_proc." + code;
-  const fb = (ASL_PROC_FALLBACK_TEXTS[code] || data.text || "")
+  const fb = (ASL_PROC_FALLBACK_TEXTS[code] || "")
     .replace(/\{node\}/g, node).replace(/\{mode\}/g, mode).replace(/\{ip\}/g, ip);
 
   let text = "";
@@ -2199,7 +2237,7 @@ export function formatAslProcMessage(data) {
   if (!text || text === key) {
     text = fb;
   }
-  return text || data.text || code;
+  return text || code;
 }
 
 export function setAslProcBannerState(card, {
@@ -4463,11 +4501,27 @@ async function rollRandomKeyedAslNode(cid, card, targetHs, userNodes, diceBtn) {
 export function getAslNodeShortInfo(nodeStr, targetHs = null, cid = "default") {
   const cleanN = String(nodeStr || "").trim();
   if (!cleanN || cleanN === "0") {
-    return { label: "", flag: "" };
+    return { label: "", flag: "", frequency: "", ctcss: "", lat: null, lon: null };
   }
 
   let label = "";
   let flag = "";
+  let frequency = "";
+  let ctcss = "";
+  let lat = null;
+  let lon = null;
+
+  const absorbMeta = (src) => {
+    if (!src || typeof src !== "object") return;
+    if (!frequency && src.frequency) frequency = String(src.frequency).trim();
+    if (!ctcss && src.ctcss) ctcss = String(src.ctcss).trim();
+    if (lat === null && src.lat !== undefined && src.lat !== null && !isNaN(Number(src.lat))) {
+      lat = Number(src.lat);
+    }
+    if (lon === null && src.lon !== undefined && src.lon !== null && !isNaN(Number(src.lon))) {
+      lon = Number(src.lon);
+    }
+  };
 
   // 1. Поиск в пользовательской матрице ячеек памяти
   try {
@@ -4482,44 +4536,58 @@ export function getAslNodeShortInfo(nodeStr, targetHs = null, cid = "default") {
         if (found.flag && found.flag !== "➕") {
           flag = String(found.flag).trim();
         }
+        absorbMeta(found);
       }
     }
   } catch (_) {}
 
-  // 2. Поиск в активных линках хотспота (обогащённых бэкендом из allstar_dir_mgr)
-  if (!label && targetHs && Array.isArray(targetHs.asl_links)) {
-    const lk = targetHs.asl_links.find(l => l && String(l.node).trim() === cleanN);
-    if (lk) {
-      const rawName = String(lk.name || lk.callsign || lk.city || "").trim();
-      if (rawName && !rawName.startsWith(`Node ${cleanN}`)) {
-        label = rawName;
-      }
-      if (lk.flag && lk.flag !== "➕") {
-        flag = String(lk.flag).trim();
+  // 2. Поиск в активных линках и участниках хаба хотспота (обогащённых бэкендом из allstar_dir_mgr + mapData)
+  if (targetHs) {
+    const linkPools = [targetHs.asl_links, targetHs.asl_hub_nodes];
+    for (const pool of linkPools) {
+      if (!Array.isArray(pool)) continue;
+      const lk = pool.find(l => l && String(l.node).trim() === cleanN);
+      if (lk) {
+        if (!label) {
+          const rawName = String(lk.name || lk.callsign || lk.city || "").trim();
+          if (rawName && !rawName.startsWith(`Node ${cleanN}`)) {
+            label = rawName;
+          }
+        }
+        if (!flag && lk.flag && lk.flag !== "➕") {
+          flag = String(lk.flag).trim();
+        }
+        absorbMeta(lk);
       }
     }
   }
 
+  // 2b. Поиск в глобальном кэше пробера матрицы
+  if (typeof window !== "undefined" && window._aslGlobalNodeProbeCache && window._aslGlobalNodeProbeCache[cleanN]) {
+    absorbMeta(window._aslGlobalNodeProbeCache[cleanN]);
+  }
+
   // 3. Поиск в глобальном справочнике узлов AllStarLink
-  if (!label) {
-    let dirItem = null;
-    if (typeof window !== "undefined" && typeof window.findAslDirectoryNode === "function") {
-      dirItem = window.findAslDirectoryNode(cleanN);
-    } else if (typeof window !== "undefined" && typeof window.getAllStarNodesDirectory === "function") {
-      const dir = window.getAllStarNodesDirectory();
-      if (Array.isArray(dir)) {
-        dirItem = dir.find(d => d && String(d.node).trim() === cleanN);
-      }
+  let dirItem = null;
+  if (typeof window !== "undefined" && typeof window.findAslDirectoryNode === "function") {
+    dirItem = window.findAslDirectoryNode(cleanN);
+  } else if (typeof window !== "undefined" && typeof window.getAllStarNodesDirectory === "function") {
+    const dir = window.getAllStarNodesDirectory();
+    if (Array.isArray(dir)) {
+      dirItem = dir.find(d => d && String(d.node).trim() === cleanN);
     }
-    if (dirItem) {
+  }
+  if (dirItem) {
+    if (!label) {
       const dName = String(dirItem.name || dirItem.hub || dirItem.callsign || "").trim();
       if (dName && !dName.startsWith(`Node ${cleanN}`)) {
         label = dName;
       }
-      if (dirItem.flag && dirItem.flag !== "➕") {
-        flag = String(dirItem.flag).trim();
-      }
     }
+    if (!flag && dirItem.flag && dirItem.flag !== "➕") {
+      flag = String(dirItem.flag).trim();
+    }
+    absorbMeta(dirItem);
   }
 
   // 4. Локальное эхо Parrot
@@ -4528,7 +4596,7 @@ export function getAslNodeShortInfo(nodeStr, targetHs = null, cid = "default") {
     if (!flag) flag = "🦜";
   }
 
-  return { label, flag };
+  return { label, flag, frequency, ctcss, lat, lon };
 }
 
 export function updateAslVfoHeader(card, hs = null) {
@@ -4541,18 +4609,27 @@ export function updateAslVfoHeader(card, hs = null) {
   const connNode = String((targetHs && (targetHs.connected_node || targetHs.target_node)) || "").trim();
   const isLinked = Boolean(connNode && connNode !== "0");
   const cid = (targetHs && targetHs.id) || card.dataset.hotspotId || "default";
+  const aslMode = String((targetHs && (targetHs.allstar_mode || targetHs.config?.allstar_mode)) || "node").trim().toLowerCase();
+  const ownNode = String((targetHs && (targetHs.config?.allstar_node || targetHs.allstar_node || targetHs.node_number)) || "1999").trim();
 
   const aslHeaderBadge = card.querySelector(".asl-header-status-badge");
   if (aslHeaderBadge) {
+    aslHeaderBadge.textContent = aslMode === "appauth" ? "AppAuth" : `Node ${ownNode}`;
     aslHeaderBadge.className = `asl-header-status-badge ${isLinked ? "asl-badge-linked" : "asl-badge-idle"}`;
-    aslHeaderBadge.title = isLinked 
-      ? (window.t ? window.t("asl.header_badge_linked", {}, "Подключен к сети ASL3 (активен линк)") : "Подключен к сети ASL3 (активен линк)")
-      : (window.t ? window.t("asl.header_badge_standby", {}, "Узел ASL3 в режиме ожидания (нет активных линков)") : "Узел ASL3 в режиме ожидания (нет активных линков)");
+    if (aslMode === "appauth") {
+      aslHeaderBadge.title = isLinked
+        ? (window.t ? window.t("asl.header_badge_appauth_linked", {}, "Подключен по AppAuth (ASL002 без своей ноды)") : "Подключен по AppAuth (ASL002 без своей ноды)")
+        : (window.t ? window.t("asl.header_badge_appauth_standby", {}, "Клиент AppAuth (ASL002) готов к исходящему вызову") : "Клиент AppAuth (ASL002) готов к исходящему вызову");
+    } else {
+      aslHeaderBadge.title = isLinked
+        ? (window.t ? window.t("asl.header_badge_linked", {}, "Подключен к сети ASL3 (активен линк)") : "Подключен к сети ASL3 (активен линк)")
+        : (window.t ? window.t("asl.header_badge_standby", {}, "Узел ASL3 в режиме ожидания (нет активных линков)") : "Узел ASL3 в режиме ожидания (нет активных линков)");
+    }
   }
 
   // 1. Режим ожидания: ТОЛЬКО свой позывной, шрифтом на пункт больше, без точек и надписи "Ожидание"
   if (!isLinked) {
-    const idleKey = `idle_${myCall}`;
+    const idleKey = `idle_${myCall}_${aslMode}`;
     if (callsignEl._lastAslVfoKey === idleKey) return;
     callsignEl._lastAslVfoKey = idleKey;
     callsignEl.classList.remove("has-asl-marquee");
@@ -4561,8 +4638,15 @@ export function updateAslVfoHeader(card, hs = null) {
     return;
   }
 
-  // 2. Режим подключения: вместо позывного выводится название узла с его ID
+  // 2. Режим подключения: название узла с его ID + опционально частота, субтон CTCSS/DCS и расстояние (км)
+  const metaTargetNode = (targetHs && targetHs._aslCarrierRx && targetHs._aslRxActiveNode)
+    ? String(targetHs._aslRxActiveNode).trim()
+    : connNode;
   const { label, flag } = getAslNodeShortInfo(connNode, targetHs, cid);
+  const metaInfo = (metaTargetNode === connNode)
+    ? getAslNodeShortInfo(connNode, targetHs, cid)
+    : getAslNodeShortInfo(metaTargetNode, targetHs, cid);
+
   let displayTitle = "";
   if (label && label !== connNode) {
     displayTitle = `${label} (${connNode})`;
@@ -4570,21 +4654,50 @@ export function updateAslVfoHeader(card, hs = null) {
     displayTitle = window.t ? window.t("asl.node_fallback", { node: connNode }, `Node #${connNode}`) : `Node #${connNode}`;
   }
 
+  const showFreq = Boolean(targetHs && (targetHs.allstar_show_freq ?? targetHs.config?.allstar_show_freq));
+  const showTone = Boolean(targetHs && (targetHs.allstar_show_tone ?? targetHs.config?.allstar_show_tone));
+  const showDist = Boolean(targetHs && (targetHs.allstar_show_distance ?? targetHs.config?.allstar_show_distance));
+
+  const extraParts = [];
+  if (showFreq && metaInfo.frequency) {
+    extraParts.push(metaInfo.frequency);
+  }
+  if (showTone && metaInfo.ctcss) {
+    extraParts.push(`CTCSS ${metaInfo.ctcss}`.replace(/^CTCSS D(\d{3}[NI])$/i, "DCS D$1"));
+  }
+  if (showDist && metaInfo.lat !== null && metaInfo.lon !== null) {
+    const userQth = String((targetHs && (targetHs.qth_locator || targetHs.config?.qth_locator)) || "").trim();
+    const userCoords = maidenheadGridToLatLon(userQth);
+    if (userCoords) {
+      const distKm = calcHaversineDistanceKm(userCoords.lat, userCoords.lon, metaInfo.lat, metaInfo.lon);
+      if (isFinite(distKm) && distKm >= 0) {
+        const distFmt = distKm >= 10 ? `${Math.round(distKm)}` : distKm.toFixed(1);
+        const kmUnit = window.t ? window.t("common.unit_km", {}, "км") : "км";
+        extraParts.push(`${distFmt} ${kmUnit}`);
+      }
+    }
+  }
+
   const flagHtml = flag ? `<span class="asl-vfo-hub-flag">${safeEscapeHtml(flag)}</span> ` : "";
   const countStr = (targetHs && targetHs.asl_online_count !== undefined && targetHs.asl_online_count > 1) ? ` (${targetHs.asl_online_count})` : "";
+  const extraStr = extraParts.length > 0 ? ` · ${extraParts.join(" · ")}` : "";
+  const extraHtml = extraParts.length > 0
+    ? `<span class="asl-vfo-repeater-meta" style="opacity:0.88; font-weight:500;"> · ${safeEscapeHtml(extraParts.join(" · "))}</span>`
+    : "";
 
-  const vfoKey = `linked_${connNode}_${displayTitle}_${countStr}_${flag}`;
+  const vfoKey = `linked_${connNode}_${displayTitle}_${countStr}_${flag}_${extraStr}`;
   if (callsignEl._lastAslVfoKey === vfoKey) {
     return;
   }
   callsignEl._lastAslVfoKey = vfoKey;
 
-  const itemHtml = `<span class="asl-vfo-marquee-item">${flagHtml}<strong class="asl-vfo-target-node">${safeEscapeHtml(displayTitle)}</strong>${countStr}</span>`;
+  const itemHtml = `<span class="asl-vfo-marquee-item">${flagHtml}<strong class="asl-vfo-target-node">${safeEscapeHtml(displayTitle)}</strong>${countStr}${extraHtml}</span>`;
 
   callsignEl.innerHTML = `<div class="asl-vfo-marquee-track"><div class="asl-vfo-marquee-inner">${itemHtml}</div></div>`;
-  callsignEl.title = window.t
+  const baseTooltip = window.t
     ? window.t("asl.vfo_tooltip_node", { node: connNode, label: displayTitle }, `Узел #${connNode}: ${displayTitle}`)
     : `Узел #${connNode}: ${displayTitle}`;
+  callsignEl.title = `${baseTooltip}${extraStr}`;
 
   // 3. Замер переполнения для бесшовной бесконечной бегущей строки (Seamless Infinite Marquee)
   requestAnimationFrame(() => {
@@ -9598,13 +9711,16 @@ export function updateCardAllStarPanel(card, hs) {
         infoBanner.prepend(aslHeaderBadge);
       }
     }
+    const aslModeCard = String((targetHs && (targetHs.allstar_mode || targetHs.config?.allstar_mode)) || "node").trim().toLowerCase();
     if (aslHeaderBadge) {
       aslHeaderBadge.style.removeProperty("display");
-      aslHeaderBadge.textContent = `Node ${ownNode}`;
+      aslHeaderBadge.textContent = aslModeCard === "appauth" ? "AppAuth" : `Node ${ownNode}`;
       aslHeaderBadge.className = `asl-header-status-badge ${isLinked ? "asl-badge-linked" : "asl-badge-idle"}`;
-      aslHeaderBadge.title = isLinked 
-        ? (window.t ? window.t("asl.header_badge_linked", {}, "Подключен к сети ASL3 (активен линк)") : "Подключен к сети ASL3 (активен линк)")
-        : (window.t ? window.t("asl.header_badge_standby", {}, "Узел ASL3 в режиме ожидания (нет активных линков)") : "Узел ASL3 в режиме ожидания (нет активных линков)");
+      aslHeaderBadge.title = aslModeCard === "appauth"
+        ? (window.t ? window.t("asl.header_badge_appauth_standby", {}, "Клиент AppAuth (ASL002 без своей ноды)") : "Клиент AppAuth (ASL002 без своей ноды)")
+        : (isLinked
+            ? (window.t ? window.t("asl.header_badge_linked", {}, "Подключен к сети ASL3 (активен линк)") : "Подключен к сети ASL3 (активен линк)")
+            : (window.t ? window.t("asl.header_badge_standby", {}, "Узел ASL3 в режиме ожидания (нет активных линков)") : "Узел ASL3 в режиме ожидания (нет активных линков)"));
     }
 
     // Задача 2: Верхняя статусная строка VFO (между STANDBY и E2E)
@@ -13816,9 +13932,10 @@ export function applyEditHsNetworkTypeUI(netType, options = {}) {
     const curMod = ((xlxEl && xlxEl.value) ? xlxEl.value : "D").toUpperCase().slice(0, 1) || "D";
     const modTg = 4000 + Math.max(1, Math.min(26, curMod.charCodeAt(0) - 64));
 
-    const hasBmApi = Boolean(profile.hasBmApi || profile.supportsBmApi || cleanType === "bm");
-    const hasRpto = Boolean(profile.hasRpto || profile.supportsRpto || cleanType === "freedmr" || cleanType === "adn" || cleanType === "dmrplus" || cleanType === "custom");
-    const hasXlxModule = Boolean(profile.hasXlxModule || profile.supportsXlxModule || cleanType === "xlx");
+    const isNonDmrMode = cleanType === "allstar" || cleanType === "ysf" || cleanType === "m17" || cleanType === "dstar" || cleanType === "svx";
+    const hasBmApi = !isNonDmrMode && Boolean(profile.hasBmApi || profile.supportsBmApi || cleanType === "bm");
+    const hasRpto = !isNonDmrMode && Boolean(profile.hasRpto || profile.supportsRpto || cleanType === "freedmr" || cleanType === "adn" || cleanType === "dmrplus" || cleanType === "custom");
+    const hasXlxModule = !isNonDmrMode && Boolean(profile.hasXlxModule || profile.supportsXlxModule || cleanType === "xlx");
     const fullName = profile.fullName || profile.name || "BrandMeister DMR";
     const shortLabel = profile.shortLabel || profile.shortName || "BM";
 
@@ -14020,7 +14137,7 @@ export function applyEditHsNetworkTypeUI(netType, options = {}) {
       if (editHsDmrId) editHsDmrId.removeAttribute("required");
     } else if (cleanType === "allstar") {
       if (talkerAliasGroup) talkerAliasGroup.style.display = "none";
-      if (locationRow) locationRow.style.display = "none";
+      if (locationRow) locationRow.style.display = "flex";
       if (dmrIdGroup) dmrIdGroup.style.display = "none";
       if (ssidGroup) ssidGroup.style.display = "none";
       if (callsignGroup) callsignGroup.style.flex = "1";
@@ -14144,6 +14261,11 @@ export function applyEditHsNetworkTypeUI(netType, options = {}) {
       if (adnHelpToggle) adnHelpToggle.style.display = "none";
       if (freedmrHelpBox) freedmrHelpBox.style.display = "none";
       if (adnHelpBox) adnHelpBox.style.display = "none";
+    } else {
+      if (freedmrHelpToggle) freedmrHelpToggle.style.display = "none";
+      if (adnHelpToggle) adnHelpToggle.style.display = "none";
+      if (freedmrHelpBox) freedmrHelpBox.style.display = "none";
+      if (adnHelpBox) adnHelpBox.style.display = "none";
     }
 
     // Customize password label & placeholder
@@ -14167,8 +14289,23 @@ export function applyEditHsNetworkTypeUI(netType, options = {}) {
         pwdLabel.textContent = window.t ? window.t("hs_edit.xlx_password", {}, "Пароль рефлектора XLX (стандартный: passw0rd)") : "Пароль рефлектора XLX (стандартный: passw0rd)";
         if (editHsPassword) editHsPassword.placeholder = "passw0rd";
       } else if (cleanType === "allstar") {
-        pwdLabel.textContent = window.t ? window.t("hs_edit.allstar_password", {}, "Пароль узла AllStarLink (IAX2 Secret / passw0rd)") : "Пароль узла AllStarLink (IAX2 Secret / passw0rd)";
-        if (editHsPassword) editHsPassword.placeholder = "passw0rd / IAX2 Secret";
+        const aslModeSel = document.getElementById("editHsAllStarMode");
+        const isAppAuthUi = Boolean(aslModeSel && aslModeSel.value === "appauth");
+        if (isAppAuthUi) {
+          pwdLabel.textContent = window.t
+            ? window.t("hs_edit.allstar_portal_password", {}, "Пароль аккаунта портала AllStarLink.org (для AppAuth)")
+            : "Пароль аккаунта портала AllStarLink.org (для AppAuth)";
+          if (editHsPassword) {
+            editHsPassword.placeholder = window.t
+              ? window.t("hs_edit.allstar_portal_password_placeholder", {}, "Пароль входа на сайт allstarlink.org")
+              : "Пароль входа на сайт allstarlink.org";
+          }
+        } else {
+          pwdLabel.textContent = window.t
+            ? window.t("hs_edit.allstar_password", {}, "Пароль узла AllStarLink (Node Password из портала)")
+            : "Пароль узла AllStarLink (Node Password из портала)";
+          if (editHsPassword) editHsPassword.placeholder = "Node Password (allstarlink.org)";
+        }
       } else if (cleanType === "svx") {
         pwdLabel.textContent = window.t ? window.t("hs_edit.svx_password", {}, "Ключ аутентификации (auth_key / пароль SVX)") : "Ключ аутентификации (auth_key / пароль SVX)";
         if (editHsPassword) editHsPassword.placeholder = "auth_key / password";
@@ -14456,12 +14593,88 @@ export function populateEditHotspotFormFields(hs) {
       editHsDmrPlusRelink.value = mRel ? mRel[1] : "60";
     }
     if (editHsXlxModule) editHsXlxModule.value = ((hs.xlx_module || "D").trim().toUpperCase().slice(0, 1)) || "D";
+    const editHsAllStarMode = document.getElementById("editHsAllStarMode");
+    const initialAslMode = (String(hs.allstar_mode || "node").toLowerCase() === "appauth") ? "appauth" : "node";
+    if (hsFormEl) {
+      hsFormEl._aslNodePwdDraft = hs.bm_password || "";
+      hsFormEl._aslPortalPwdDraft = hs.allstar_portal_password || "";
+      hsFormEl._aslActivePwdMode = initialAslMode;
+    }
+    const syncAslModeSubfields = (isModeSwitchEvent = false) => {
+      const formRef = document.getElementById("hotspotEditForm");
+      const modeSel = document.getElementById("editHsAllStarMode");
+      const modeVal = (modeSel && modeSel.value === "appauth") ? "appauth" : "node";
+      const nodeWrap = document.getElementById("editHsAllStarNodeOnlyWrap");
+      const modeHint = document.getElementById("editHsAllStarModeHint");
+      const pwdLbl = document.getElementById("editHsPasswordLabel");
+      const pwdInp = document.getElementById("editHsPassword");
+      const netSel = document.getElementById("editHsNetworkType");
+      const curNet = String((netSel && netSel.value) || (formRef && formRef.dataset && formRef.dataset.networkType) || "").toLowerCase();
+      if (nodeWrap) nodeWrap.style.display = modeVal === "appauth" ? "none" : "block";
+      if (modeHint) {
+        modeHint.textContent = modeVal === "appauth"
+          ? (window.t
+              ? window.t("hs_edit.allstar_mode_hint_appauth", {}, "Безузловой режим ASL002: укажите в поле пароля выше ваш пароль входа в аккаунт сайта allstarlink.org (не пароль ноды!). Своя нода не нужна, работают исходящие вызовы.")
+              : "Безузловой режим ASL002: укажите в поле пароля выше ваш пароль входа в аккаунт сайта allstarlink.org (не пароль ноды!). Своя нода не нужна, работают исходящие вызовы.")
+          : (window.t
+              ? window.t("hs_edit.allstar_mode_hint_node", {}, "Своя нода поднимает персональное ядро ASL3 с HTTP-регистрацией (в поле пароля выше указывается Node Password узла) и даёт возможность принимать входящие вызовы.")
+              : "Своя нода поднимает персональное ядро ASL3 с HTTP-регистрацией (в поле пароля выше указывается Node Password узла) и даёт возможность принимать входящие вызовы.");
+      }
+      if (curNet === "allstar") {
+        if (isModeSwitchEvent && formRef && pwdInp) {
+          const prevMode = formRef._aslActivePwdMode || "node";
+          if (prevMode === "appauth") {
+            formRef._aslPortalPwdDraft = pwdInp.value;
+          } else {
+            formRef._aslNodePwdDraft = pwdInp.value;
+          }
+          formRef._aslActivePwdMode = modeVal;
+          pwdInp.value = modeVal === "appauth" ? (formRef._aslPortalPwdDraft || "") : (formRef._aslNodePwdDraft || "");
+          resetTestCredentialBtn(document.getElementById("btnTestHsPassword"), "hs_edit.btn_test_pwd_title", "Test server connection");
+        }
+        if (pwdLbl) {
+          if (modeVal === "appauth") {
+            pwdLbl.textContent = window.t
+              ? window.t("hs_edit.allstar_portal_password", {}, "Пароль аккаунта портала AllStarLink.org (для AppAuth — пароль входа на сайт)")
+              : "Пароль аккаунта портала AllStarLink.org (для AppAuth — пароль входа на сайт)";
+            if (pwdInp) {
+              pwdInp.placeholder = window.t
+                ? window.t("hs_edit.allstar_portal_password_placeholder", {}, "Пароль входа на сайт allstarlink.org (не пароль ноды!)")
+                : "Пароль входа на сайт allstarlink.org (не пароль ноды!)";
+            }
+          } else {
+            pwdLbl.textContent = window.t
+              ? window.t("hs_edit.allstar_password", {}, "Пароль узла AllStarLink (Node Password из портала)")
+              : "Пароль узла AllStarLink (Node Password из портала)";
+            if (pwdInp) pwdInp.placeholder = "Node Password (allstarlink.org)";
+          }
+        }
+      }
+    };
+    if (editHsAllStarMode) {
+      editHsAllStarMode.value = initialAslMode;
+      if (!editHsAllStarMode._wiredAslMode) {
+        editHsAllStarMode._wiredAslMode = true;
+        editHsAllStarMode.addEventListener("change", () => syncAslModeSubfields(true));
+      }
+    }
     const editHsAllStarNode = document.getElementById("editHsAllStarNode");
     if (editHsAllStarNode) editHsAllStarNode.value = hs.allstar_node || "1999";
     const editHsAllStarAlwaysOnline = document.getElementById("editHsAllStarAlwaysOnline");
     if (editHsAllStarAlwaysOnline) {
       editHsAllStarAlwaysOnline.checked = (hs.allstar_always_online !== undefined) ? Boolean(hs.allstar_always_online) : true;
     }
+    const editHsAllStarAllowIncoming = document.getElementById("editHsAllStarAllowIncoming");
+    if (editHsAllStarAllowIncoming) {
+      editHsAllStarAllowIncoming.checked = (hs.allstar_allow_incoming !== undefined) ? Boolean(hs.allstar_allow_incoming) : true;
+    }
+    const editHsAllStarShowFreq = document.getElementById("editHsAllStarShowFreq");
+    if (editHsAllStarShowFreq) editHsAllStarShowFreq.checked = Boolean(hs.allstar_show_freq);
+    const editHsAllStarShowTone = document.getElementById("editHsAllStarShowTone");
+    if (editHsAllStarShowTone) editHsAllStarShowTone.checked = Boolean(hs.allstar_show_tone);
+    const editHsAllStarShowDist = document.getElementById("editHsAllStarShowDist");
+    if (editHsAllStarShowDist) editHsAllStarShowDist.checked = Boolean(hs.allstar_show_distance);
+    syncAslModeSubfields(false);
     const editHsM17Module = document.getElementById("editHsM17Module");
     if (editHsM17Module) editHsM17Module.value = ((hs.m17_module || "C").trim().toUpperCase().slice(0, 1)) || "C";
     const editHsM17Suffix = document.getElementById("editHsM17Suffix");
@@ -14510,8 +14723,32 @@ export function populateEditHotspotFormFields(hs) {
     const editHsSvxRxOnly = document.getElementById("editHsSvxRxOnly");
     if (editHsSvxRxOnly) editHsSvxRxOnly.checked = Boolean(hs.svx_rx_only);
     if (editHsPassword) {
-      editHsPassword.value = (netType === "svx" ? (hs.svx_auth_key || hs.bm_password || "") : (hs.bm_password || ((netType === "xlx" || netType === "adn") ? "passw0rd" : "")));
+      if (netType === "allstar") {
+        editHsPassword.value = initialAslMode === "appauth"
+          ? (hs.allstar_portal_password || "")
+          : (hs.bm_password || "");
+      } else if (netType === "svx") {
+        editHsPassword.value = hs.svx_auth_key || hs.bm_password || "";
+      } else {
+        editHsPassword.value = hs.bm_password || ((netType === "xlx" || netType === "adn") ? "passw0rd" : "");
+      }
       editHsPassword.type = "password";
+      if (!editHsPassword._wiredAslPwdDraft) {
+        editHsPassword._wiredAslPwdDraft = true;
+        editHsPassword.addEventListener("input", () => {
+          const fRef = document.getElementById("hotspotEditForm");
+          const mSel = document.getElementById("editHsAllStarMode");
+          const nSel = document.getElementById("editHsNetworkType");
+          const cNet = String((nSel && nSel.value) || (fRef && fRef.dataset && fRef.dataset.networkType) || "").toLowerCase();
+          if (fRef && cNet === "allstar") {
+            if (mSel && mSel.value === "appauth") {
+              fRef._aslPortalPwdDraft = editHsPassword.value;
+            } else {
+              fRef._aslNodePwdDraft = editHsPassword.value;
+            }
+          }
+        });
+      }
     }
     if (btnToggleHsPassword) btnToggleHsPassword.textContent = "👁️";
     if (editHsApiKey) {
@@ -15169,10 +15406,15 @@ export async function testCurrentHotspotPassword() {
   const editHsDstarProtocol = document.getElementById("editHsDstarProtocol");
   const editHsDstarModule = document.getElementById("editHsDstarModule");
   const editHsM17Module = document.getElementById("editHsM17Module");
-  const defaultTestPort = netType === "svx" ? 5300 : (netType === "dstar" ? 30001 : (netType === "m17" ? 17000 : 62031));
+  const editHsAllStarMode = document.getElementById("editHsAllStarMode");
+  const editHsAllStarNode = document.getElementById("editHsAllStarNode");
+  const defaultTestPort = netType === "allstar" ? 4569 : (netType === "svx" ? 5300 : (netType === "dstar" ? 30001 : (netType === "m17" ? 17000 : 62031)));
+  const rawHost = editHsHost ? editHsHost.value.trim() : "";
+  const aslModeVal = (editHsAllStarMode && editHsAllStarMode.value === "appauth") ? "appauth" : "node";
+  const aslNodeVal = editHsAllStarNode ? editHsAllStarNode.value.trim() : "1999";
   const payload = {
     network_type: netType,
-    host: editHsHost ? editHsHost.value.trim() : "",
+    host: (netType === "allstar" && !rawHost) ? "127.0.0.1" : rawHost,
     port: editHsPort ? (parseInt(editHsPort.value, 10) || defaultTestPort) : defaultTestPort,
     password: editHsPassword ? editHsPassword.value.trim() : "",
     dmr_id: editHsDmrId ? editHsDmrId.value.trim() : "",
@@ -15181,15 +15423,22 @@ export async function testCurrentHotspotPassword() {
     hotspot_id: editHsId ? editHsId.value.trim() : "",
     dstar_protocol: editHsDstarProtocol ? editHsDstarProtocol.value : "auto",
     dstar_module: editHsDstarModule ? editHsDstarModule.value : "D",
-    m17_module: editHsM17Module ? editHsM17Module.value : "C"
+    m17_module: editHsM17Module ? editHsM17Module.value : "C",
+    allstar_mode: aslModeVal,
+    allstar_node: aslNodeVal
   };
 
-  if (!payload.host) {
+  if (!payload.host && netType !== "allstar") {
     showToast(window.t ? window.t("hs_edit.err_enter_host_test", {}, "Enter server address to test!") : "Enter server address to test!", "warning", 3000);
     return;
   }
-  if (!payload.password && netType !== "ysf" && netType !== "m17" && netType !== "dstar") {
+  const isAslPrivateNode = netType === "allstar" && aslModeVal === "node" && (aslNodeVal === "" || aslNodeVal === "1999");
+  if (!payload.password && !isAslPrivateNode && netType !== "ysf" && netType !== "m17" && netType !== "dstar") {
     showToast(window.t ? window.t("hs_edit.err_enter_pwd_test", {}, "Enter password to test!") : "Enter password to test!", "warning", 3000);
+    return;
+  }
+  if (netType === "allstar" && aslModeVal === "appauth" && (!payload.callsign || payload.callsign.toUpperCase() === "N0CALL")) {
+    showToast(window.t ? window.t("hotspots.asl_appauth_callsign_req", {}, "Укажите ваш реальный позывной (Callsign) аккаунта AllStarLink.org для проверки AppAuth") : "Укажите ваш реальный позывной (Callsign) аккаунта AllStarLink.org для проверки AppAuth", "warning", 3500);
     return;
   }
   if (netType === "svx" && !payload.callsign) {
@@ -17888,11 +18137,33 @@ export function initHotspotsManager() {
         svx_monitor_tgs: document.getElementById("editHsSvxMonitorTgs") ? document.getElementById("editHsSvxMonitorTgs").value.split(",").map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n)) : (existing.svx_monitor_tgs || []),
         svx_rx_only: document.getElementById("editHsSvxRxOnly") ? Boolean(document.getElementById("editHsSvxRxOnly").checked) : (existing.svx_rx_only || false),
         allstar_node: (document.getElementById("editHsAllStarNode") ? document.getElementById("editHsAllStarNode").value.trim() : (existing.allstar_node || "1999")),
+        allstar_mode: (document.getElementById("editHsAllStarMode") ? (document.getElementById("editHsAllStarMode").value === "appauth" ? "appauth" : "node") : (existing.allstar_mode || "node")),
+        allstar_portal_password: (() => {
+          if (!isAllStar) return existing.allstar_portal_password || "";
+          const mSel = document.getElementById("editHsAllStarMode");
+          if (mSel && mSel.value === "appauth") return passwordVal;
+          return (hotspotEditForm && hotspotEditForm._aslPortalPwdDraft !== undefined)
+            ? String(hotspotEditForm._aslPortalPwdDraft).trim()
+            : (existing.allstar_portal_password || "");
+        })(),
         allstar_always_online: (document.getElementById("editHsAllStarAlwaysOnline") ? Boolean(document.getElementById("editHsAllStarAlwaysOnline").checked) : (existing.allstar_always_online !== undefined ? Boolean(existing.allstar_always_online) : true)),
+        allstar_allow_incoming: (document.getElementById("editHsAllStarAllowIncoming") ? Boolean(document.getElementById("editHsAllStarAllowIncoming").checked) : (existing.allstar_allow_incoming !== undefined ? Boolean(existing.allstar_allow_incoming) : true)),
+        allstar_show_freq: (document.getElementById("editHsAllStarShowFreq") ? Boolean(document.getElementById("editHsAllStarShowFreq").checked) : Boolean(existing.allstar_show_freq)),
+        allstar_show_tone: (document.getElementById("editHsAllStarShowTone") ? Boolean(document.getElementById("editHsAllStarShowTone").checked) : Boolean(existing.allstar_show_tone)),
+        allstar_show_distance: (document.getElementById("editHsAllStarShowDist") ? Boolean(document.getElementById("editHsAllStarShowDist").checked) : Boolean(existing.allstar_show_distance)),
         rpto_options: rptoOptionsVal,
         xlx_module: xlxModuleVal,
         dmrplus_reflector: (document.getElementById("editHsDmrPlusRef") ? document.getElementById("editHsDmrPlusRef").value.trim() : (existing.dmrplus_reflector || "4530")),
-        bm_password: passwordVal,
+        bm_password: (() => {
+          if (!isAllStar) return passwordVal;
+          const mSel = document.getElementById("editHsAllStarMode");
+          if (mSel && mSel.value === "appauth") {
+            return (hotspotEditForm && hotspotEditForm._aslNodePwdDraft !== undefined)
+              ? String(hotspotEditForm._aslNodePwdDraft).trim()
+              : (existing.bm_password || "");
+          }
+          return passwordVal;
+        })(),
         bm_api_key: apiKeyVal,
         bm_master_host: hostVal,
         bm_master_port: portVal,
@@ -20959,6 +21230,33 @@ export function latLonToMaidenheadGrid(lat, lon) {
   const f5 = String.fromCharCode(97 + Math.floor(remLon / (2.0 / 24)));
   const f6 = String.fromCharCode(97 + Math.floor(remLat / (1.0 / 24)));
   return `${f1}${f2}${f3}${f4}${f5}${f6}`.toUpperCase();
+}
+
+export function maidenheadGridToLatLon(gridStr) {
+  const g = String(gridStr || "").trim().toUpperCase();
+  if (!/^[A-R]{2}\d{2}([A-X]{2})?$/.test(g)) return null;
+  let lon = (g.charCodeAt(0) - 65) * 20 - 180 + parseInt(g[2], 10) * 2;
+  let lat = (g.charCodeAt(1) - 65) * 10 - 90 + parseInt(g[3], 10) * 1;
+  if (g.length >= 6) {
+    lon += (g.charCodeAt(4) - 65 + 0.5) * (2.0 / 24.0);
+    lat += (g.charCodeAt(5) - 65 + 0.5) * (1.0 / 24.0);
+  } else {
+    lon += 1.0;
+    lat += 0.5;
+  }
+  return { lat, lon };
+}
+
+export function calcHaversineDistanceKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180.0;
+  const R = 6371.0;
+  const dLat = toRad(Number(lat2) - Number(lat1));
+  const dLon = toRad(Number(lon2) - Number(lon1));
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(Number(lat1))) * Math.cos(toRad(Number(lat2))) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 export function requestDeviceGpsLocation(callback) {

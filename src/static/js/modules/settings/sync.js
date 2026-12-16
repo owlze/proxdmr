@@ -5,7 +5,7 @@
  */
 
 import { resolveHotspotId } from "../network/ping-sparklines.js?v=2.9.826";
-import { updateSlotLangBadge } from "../dmr/transcriber.js?v=2.9.841";
+import { updateSlotLangBadge } from "../dmr/transcriber.js?v=2.9.867";
 
 let clientSettingsSyncTimer = null;
 let lastClientSettingsPushAt = 0;
@@ -139,10 +139,15 @@ export function getClientSettingsSnapshot() {
   } catch (_) {}
 
   const rxBoostPct = Math.max(1, Math.min(100, parseInt(localStorage.getItem("proxdmr_rx_boost_pct") || "50", 10) || 50));
+  const rxActivePreset = localStorage.getItem("proxdmr_audio_rx_active_preset") || "1";
+  const rxActivePresetObj = rxPresets && rxPresets[rxActivePreset];
+  const rxAgcEnabled = (rxActivePresetObj && typeof rxActivePresetObj === "object" && rxActivePresetObj.agcEnable !== undefined)
+    ? Boolean(rxActivePresetObj.agcEnable)
+    : (localStorage.getItem("proxdmr_agc") !== "false");
   const audioRx = {
-    agc_enabled: localStorage.getItem("proxdmr_agc") !== "false",
+    agc_enabled: rxAgcEnabled,
     boost_pct: rxBoostPct,
-    active_preset: localStorage.getItem("proxdmr_audio_rx_active_preset") || "1",
+    active_preset: rxActivePreset,
     jitter_buffer_ms: Math.max(40, Math.min(2000, parseInt(localStorage.getItem("proxdmr_jitter_buffer_ms") || "120", 10) || 120)),
     presets: rxPresets
   };

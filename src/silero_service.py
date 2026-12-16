@@ -165,6 +165,11 @@ class SileroService:
             )
             model.to(torch.device("cpu"))
             self._models[clean_lang] = model
+            try:
+                import memguard
+                memguard.notify_model_loaded(f"silero-tts:{speaker_tag}")
+            except Exception:
+                pass
             logger.info(f"[SILERO] Model {speaker_tag} loaded successfully.")
             return model
 

@@ -1,6 +1,10 @@
-import { disableAllTranscribe } from '../dmr/transcriber.js?v=2.9.841';
 import { initHapticSettingsUI } from './haptic.js?v=2.9.711';
 import { showToast } from './toast.js?v=2.9.699';
+
+const disableAllTranscribe = (...args) =>
+  (typeof window !== "undefined" && typeof window.disableAllTranscribe === "function")
+    ? window.disableAllTranscribe(...args)
+    : undefined;
 
 /**
  * Android Bridge & APK Client Integration Module

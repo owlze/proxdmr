@@ -8014,11 +8014,24 @@ body.is-demo-mode #systemUpdateBadgeHeader,
     flex-shrink: 0;
   }
 
+  .apikeys-popover-popup .tts-quick-header {
+    gap: 10px;
+  }
+  .apikeys-popover-popup .tts-quick-title {
+    min-width: 0;
+  }
+  .apikeys-popover-popup .tts-quick-header > div:last-child {
+    gap: 8px !important;
+    flex-shrink: 0;
+  }
+
   .apikeys-console-link {
     font-size: 0.76rem;
     color: #38bdf8;
     text-decoration: none;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .apikeys-console-link:hover {
     text-decoration: underline;
@@ -8028,10 +8041,42 @@ body.is-demo-mode #systemUpdateBadgeHeader,
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
     margin-top: 6px;
-    padding: 8px 12px;
+    padding: 6px 10px;
     background: rgba(0, 0, 0, 0.22);
     border-top: 1px solid var(--border-color, #30363d);
+    box-sizing: border-box;
+  }
+
+  .apikeys-popover-footer > div {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    width: auto;
+  }
+
+  .apikeys-popover-footer .btn-secondary,
+  .apikeys-popover-footer .btn-primary {
+    width: auto !important;
+    max-width: none !important;
+    flex: 0 0 auto !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 27px !important;
+    height: 27px !important;
+    padding: 2px 10px !important;
+    font-size: 0.75rem !important;
+    line-height: 1.2 !important;
+    white-space: nowrap !important;
+    box-sizing: border-box !important;
+  }
+
+  .apikeys-popover-footer .btn-primary {
+    padding: 2px 12px !important;
   }
 
   /* ── СВЕТЛАЯ ТЕМА ([data-theme="light"]) ── */
@@ -26618,33 +26663,43 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
 
 .header-cpu-btn .sys-metrics-badges {
   position: absolute;
-  left: 2px;
-  top: 0;
-  bottom: 0;
-  height: 100%;
+  left: 0px;
+  top: 1px;
+  bottom: 1px;
+  height: auto;
   display: flex;
   flex-direction: column;
-  justify-content: space-evenly;
+  justify-content: space-between;
   align-items: flex-start;
+  gap: 1px;
   z-index: 4;
+  pointer-events: none;
+}
+
+.header-cpu-btn .sys-metrics-badges::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.60);
+  z-index: -1;
   pointer-events: none;
 }
 
 .header-cpu-btn .sys-metric-badge {
   display: inline-block;
-  font-size: 0.52rem;
+  font-size: 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 700;
-  line-height: 1;
-  padding: 1px 3px;
+  line-height: 0.95;
+  padding: 0px 3px 0px 2px;
   border-radius: 0 !important;
-  background: rgba(15, 17, 21, 0.58);
-  border: 1px solid rgba(153, 204, 0, 0.45);
+  background: transparent;
+  border: none;
   color: #99cc00;
   white-space: nowrap;
   user-select: none;
-  opacity: 0.88;
-  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  opacity: 0.95;
+  transition: opacity 0.15s ease, color 0.15s ease;
 }
 
 .header-cpu-btn:hover .sys-metric-badge {
@@ -26653,12 +26708,10 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
 
 .header-cpu-btn .sys-metric-badge.sys-badge-cpu {
   color: #99cc00;
-  border-color: rgba(153, 204, 0, 0.45);
 }
 
 .header-cpu-btn .sys-metric-badge.sys-badge-ram {
   color: #38bdf8;
-  border-color: rgba(56, 189, 248, 0.45);
 }
 
 .header-cpu-btn .sys-sparkline {
@@ -26727,8 +26780,11 @@ html.is-apk-mode #myContactsModal .contacts-modal-content {
   background: rgba(15, 23, 42, 0.08);
 }
 [data-theme="light"] .header-cpu-btn .sys-metric-badge {
-  background: rgba(241, 245, 249, 0.88);
-  opacity: 0.95;
+  background: transparent;
+  opacity: 1;
+}
+[data-theme="light"] .header-cpu-btn .sys-metrics-badges::before {
+  background: rgba(255, 255, 255, 0.60);
 }
 [data-theme="light"] .header-cpu-btn.cpu-low {
   border-color: rgba(15, 23, 42, 0.24);
@@ -38358,6 +38414,19 @@ svg[src*="flags/"],
   flex: 1 1 0;
   min-width: 0;
   user-select: none;
+  touch-action: none;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
+}
+
+.eq10-band-col.eq-touch-dragging,
+.tx-eq-strip.eq-touch-dragging {
+  background-color: rgba(56, 139, 253, 0.16);
+}
+
+[data-theme="light"] .eq10-band-col.eq-touch-dragging,
+[data-theme="light"] .tx-eq-strip.eq-touch-dragging {
+  background-color: rgba(2, 132, 199, 0.14);
 }
 
 .eq10-val-lbl {
@@ -38373,6 +38442,7 @@ svg[src*="flags/"],
   width: 22px;
   height: 110px;
   cursor: pointer;
+  touch-action: none;
 }
 
 .eq10-freq-lbl {
@@ -38667,6 +38737,10 @@ svg[src*="flags/"],
   align-items: center;
   justify-content: space-between;
   width: 54px;
+  user-select: none;
+  touch-action: none;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
 }
 .tx-eq-val-badge {
   font-size: 0.70rem;
@@ -38687,6 +38761,7 @@ svg[src*="flags/"],
   margin: 6px 0;
   cursor: pointer;
   accent-color: #1f6feb;
+  touch-action: none;
 }
 .tx-eq-freq-label {
   font-size: 0.70rem;
@@ -46446,21 +46521,58 @@ input[type="radio"]:not([name="optBgType"]):not([name="contactNodeType"]):checke
   }
 
   /* Popovers compact spacing on PC */
-  .tts-quick-settings-popup,
+  .tts-quick-settings-popup:not(.apikeys-popover-popup),
   .transcriber-model-picker-popup {
     width: 300px !important;
+  }
+  .tts-quick-settings-popup.apikeys-popover-popup {
+    width: min(400px, calc(100vw - 20px)) !important;
   }
   .tts-quick-header,
   .model-picker-header {
     padding: 5px 9px !important;
   }
+  .apikeys-popover-popup .tts-quick-header {
+    padding: 6px 10px !important;
+    gap: 6px !important;
+  }
+  .apikeys-popover-popup .tts-quick-title {
+    font-size: 0.8rem !important;
+    gap: 5px !important;
+  }
+  .apikeys-popover-popup .apikeys-console-link {
+    font-size: 0.73rem !important;
+  }
   .tts-quick-body {
     padding: 7px 9px 4px 9px !important;
     gap: 5px !important;
   }
-  .tts-quick-footer,
-  .apikeys-popover-footer {
+  .apikeys-popover-popup .tts-quick-body {
+    padding: 8px 10px 6px !important;
+  }
+  .apikeys-popover-popup .apikeys-popover-editor {
+    font-size: 0.72rem !important;
+    line-height: 1.5 !important;
+    padding: 5px 6px !important;
+  }
+  .apikeys-popover-popup .apikeys-popover-editor > div {
+    padding: 2px 6px !important;
+  }
+  .apikeys-popover-popup .apikeys-mode-options {
+    padding: 6px 8px !important;
+    gap: 5px !important;
+    margin-top: 8px !important;
+  }
+  .apikeys-popover-popup .apikeys-mode-row {
+    font-size: 0.76rem !important;
+    gap: 6px !important;
+  }
+  .tts-quick-footer {
     padding: 5px 9px !important;
+  }
+  .apikeys-popover-footer {
+    padding: 6px 10px !important;
+    gap: 6px !important;
   }
 }
 
@@ -46646,21 +46758,68 @@ input[type="radio"]:not([name="optBgType"]):not([name="contactNodeType"]):checke
     gap: 5px !important;
   }
 
-  .tts-quick-settings-popup,
+  .tts-quick-settings-popup:not(.apikeys-popover-popup),
   .transcriber-model-picker-popup {
     width: min(306px, calc(100vw - 8px)) !important;
+  }
+  .tts-quick-settings-popup.apikeys-popover-popup {
+    width: min(380px, calc(100vw - 12px)) !important;
   }
   .tts-quick-header,
   .model-picker-header {
     padding: 5px 8px !important;
   }
+  .apikeys-popover-popup .tts-quick-header {
+    padding: 6px 10px !important;
+    gap: 6px !important;
+  }
+  .apikeys-popover-popup .tts-quick-title {
+    font-size: 0.78rem !important;
+    gap: 5px !important;
+  }
+  .apikeys-popover-popup .apikeys-console-link {
+    font-size: 0.72rem !important;
+  }
   .tts-quick-body {
     padding: 6px 8px 4px 8px !important;
     gap: 5px !important;
   }
-  .tts-quick-footer,
-  .apikeys-popover-footer {
+  .apikeys-popover-popup .tts-quick-body {
+    padding: 8px 10px 6px !important;
+  }
+  .apikeys-popover-popup .apikeys-popover-editor {
+    font-size: 0.71rem !important;
+    line-height: 1.5 !important;
+    padding: 5px 6px !important;
+  }
+  .apikeys-popover-popup .apikeys-popover-editor > div {
+    padding: 2px 6px !important;
+  }
+  .apikeys-popover-popup .apikeys-mode-options {
+    padding: 6px 8px !important;
+    gap: 4px !important;
+    margin-top: 7px !important;
+  }
+  .tts-quick-footer {
     padding: 5px 8px !important;
+  }
+  .apikeys-popover-footer {
+    padding: 6px 10px !important;
+    gap: 6px !important;
+  }
+  .apikeys-popover-footer .btn-secondary,
+  .apikeys-popover-footer .btn-primary {
+    width: auto !important;
+    max-width: none !important;
+    flex: 0 0 auto !important;
+    min-height: 27px !important;
+    height: 27px !important;
+    padding: 2px 9px !important;
+    font-size: 0.74rem !important;
+    gap: 4px !important;
+  }
+  .apikeys-popover-footer .btn-primary {
+    padding: 2px 11px !important;
   }
 }
 

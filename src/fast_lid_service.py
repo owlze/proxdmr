@@ -578,6 +578,8 @@ class FastLidService:
                 opts = ort.SessionOptions()
                 opts.intra_op_num_threads = max(1, min(2, (os.cpu_count() or 2) - 1))
                 opts.inter_op_num_threads = 1
+                opts.enable_cpu_mem_arena = False
+                opts.enable_mem_pattern = False
                 opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
                 sess = ort.InferenceSession(
@@ -587,6 +589,11 @@ class FastLidService:
                 )
                 self._ort_session = sess
                 self._silero_idx_to_iso2 = idx_map
+                try:
+                    import memguard
+                    memguard.notify_model_loaded("silero-fast-lid")
+                except Exception:
+                    pass
                 logger.info(f"[FAST-LID] Silero Audio LID ready ({len(idx_map)} languages, ONNX CPU).")
                 return sess, idx_map
             except Exception as e:

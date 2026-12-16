@@ -132,6 +132,12 @@ void mbe_seedUnvoicedNoiseLcg(uint32_t seed);
  * Library cold-start policy: seed < 0 emits an all-zero buffer,
  * then primes state for the next call with MBE_LCG_DEFAULT_SEED.
  *
+ * An overlap sample outside the range the generator writes (+0 to 53124 by
+ * its bit pattern: -0, a negative value, a NaN or an infinity among those
+ * outside) is read as 0; any value inside the range is read as stored. The
+ * overlap is copied into the buffer as memmove() copies, so the two may
+ * overlap.
+ *
  * @param buffer Output buffer of 256 samples.
  * @param seed In/out LCG state.
  * @param overlap In/out 96-sample head/tail state buffer.
@@ -196,8 +202,13 @@ void mbe_synthesizeUnvoicedFFTFrom(float* output, mbe_parms* cur_mp, const mbe_p
 
 /*
  * DVSI's unvoiced synthesis (docs/dvsi-parity.md, "Unvoiced synthesis"), which
- * the codec paths render with MBE_VOICED_SYNTHESIS_DVSI. DVSI's decoders, in
- * every mode, synthesize a 10 ms subframe at a time: the noise under a
+ * the codec paths render with the subframe renderings, MBE_VOICED_SYNTHESIS_DVSI,
+ * MBE_VOICED_SYNTHESIS_DVSI_IMBE and, for rate 33,
+ * MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 (they differ in the mid-frame model's
+ * pitch and voicing, which the voiced and the unvoiced part of a subframe both
+ * read: the mid-frame model's band frequencies, magnitudes and band edges
+ * follow it). DVSI's decoders, in every mode, synthesize a 10 ms
+ * subframe at a time: the noise under a
  * square-root triangular window two subframes long, a 256-point transform,
  * each unvoiced band scaled against its own noise power, the inverse
  * transform, the same window again and overlap-add. A frame carries two
@@ -231,11 +242,24 @@ void mbe_synthesizeUnvoicedFFTFrom(float* output, mbe_parms* cur_mp, const mbe_p
  * MBE_UNVOICED_SCALE_COEFF * sqrt(MBE_SUBFRAME_WINDOW / MBE_FFT_SIZE). */
 #define MBE_UNVOICED_SUBFRAME_SCALE (MBE_UNVOICED_SCALE_COEFF * 0.790569415f)
 
+/* struct mbe_unvoiced_subframe's dvsi_low_band (and the subframe renderer's
+ * low band): DVSI's fixed high-pass in each bin, and in the rate-33 rendering
+ * then the inverse of the filter over time that runs on the output. */
+#define MBE_LOW_BAND_DVSI           1
+#define MBE_LOW_BAND_DVSI_RATIO     2
+
 /** What one subframe's noise is shaped by. */
 struct mbe_unvoiced_subframe {
     float w0;            /**< Fundamental, radians per sample. */
     int L;               /**< Harmonic count. */
     float amplitude[57]; /**< [1..L]: scaled amplitude of each band's noise; 0 for a band with none. */
+    int dvsi_low_band;   /**< MBE_LOW_BAND_DVSI: DVSI's fixed high-pass (mbe_low_band_dvsi_gain(), mbe_low_band.h), as
+                              D-STAR and P25 render it; MBE_LOW_BAND_DVSI_RATIO: that, then the inverse of the filter
+                              over time (mbe_highpass_inverse()), rate 33's, whose output that filter runs through; 0:
+                              the second-order one at 100 Hz (mbe_low_band_gain()), ProVoice's. */
+    float cut_hz;        /**< The adaptive low cut's corner (mbe_low_band.h): a bin whose centre frequency,
+                              k 8000 / MBE_FFT_SIZE Hz, lies under it is zero, after its band is scaled against the
+                              band's own noise power; 0 for no cut. */
 };
 
 /** @brief Mark a state's overlap buffers as the subframe rendering's. */
@@ -256,6 +280,22 @@ uint32_t mbe_dvsi_noise_next(uint32_t state);
 
 /** @brief DVSI's noise generator: the state @p samples samples on. */
 uint32_t mbe_dvsi_noise_skip(uint32_t state, int samples);
+
+/**
+ * @brief Draw the samples one frame's unvoiced part takes from DVSI's noise generator.
+ *
+ * Sample n is the state n + 1 steps on from @p state, read as a signed 16-bit
+ * value, exactly as stepping mbe_dvsi_noise_next() gives them. There are
+ * MBE_VOICED_FRAME + MBE_SUBFRAME of them: the frame's own subframe window
+ * reaches one subframe past the frame's end, and the next frame draws those
+ * samples again.
+ *
+ * @param state Generator state before the frame; only its low 16 bits count.
+ * @param noise Receives MBE_VOICED_FRAME + MBE_SUBFRAME samples. May be NULL:
+ *              nothing is drawn and the state still moves a frame on.
+ * @return The state MBE_VOICED_FRAME samples on: the next frame's.
+ */
+uint32_t mbe_dvsi_noise_frame(uint32_t state, float* noise);
 
 /**
  * @brief Move a stream's DVSI noise state one frame on without drawing from it.

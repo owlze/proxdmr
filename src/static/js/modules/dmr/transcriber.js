@@ -181,11 +181,11 @@ window.transcriberSettings = {
   semantic_optimization: false,
   api_key: "",
   groq_api_key: "",
-  model: "gemini-3.5-flash",
+  model: "",
   target_lang: "ru",
   tts_enabled: false,
   tts_engine: "piper",
-  tts_model: "gemini-3.1-flash-tts-preview",
+  tts_model: "",
   tts_voice: "ru_RU-terra5871-medium",
   tts_voices_by_engine: {},
   tts_speed: 1.0,
@@ -2830,7 +2830,7 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
 
   const s = window.transcriberSettings || {};
   const curEngine = (s.tts_engine && ["gemini", "groq", "piper", "browser", "silero", "supertonic"].includes(s.tts_engine)) ? s.tts_engine : "piper";
-  const curModel = s.tts_model || (curEngine === "groq" ? "canopylabs/orpheus-v1-english" : "gemini-3.1-flash-tts-preview");
+  const curModel = (curEngine === "groq") ? (s.tts_model || "canopylabs/orpheus-v1-english") : sanitizeGeminiTtsModel(s.tts_model || "");
   const curVoice = s.tts_voice || (curEngine === "piper" ? "ru_RU-terra5871-medium" : "auto");
   const rawDuck = (s.tts_ducking_level !== undefined && s.tts_ducking_level !== null) ? Number(s.tts_ducking_level) : 0.03;
   const duckLevel = Number.isFinite(rawDuck) ? Math.max(0.0, Math.min(0.25, rawDuck > 1.0 ? rawDuck / 100.0 : rawDuck)) : 0.03;
@@ -3341,7 +3341,11 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
       const rawQuickMod = quickModEl ? quickModEl.value : "";
       const mod = (rawQuickMod && rawQuickMod !== "__REFRESH_TTS_MODELS__")
         ? rawQuickMod
-        : ((quickModEl && quickModEl._prevValidModel) || (eng === "groq" ? "canopylabs/orpheus-v1-english" : "gemini-3.1-flash-tts-preview"));
+        : ((quickModEl && quickModEl._prevValidModel) || (eng === "groq" ? "canopylabs/orpheus-v1-english" : ""));
+      if (eng === "gemini" && !sanitizeGeminiTtsModel(mod)) {
+        showGeminiModelSelectionNotice("tts");
+        return;
+      }
       const sty = popup.querySelector("#ttsQuickStyle") ? popup.querySelector("#ttsQuickStyle").value : "radio";
       const voi = selVoice ? selVoice.value : "auto";
       const spd = 1.0;
@@ -3650,7 +3654,11 @@ function openTtsQuickSettingsPopover(targetBadge, row, slot) {
       const rawQuickMod = quickModEl ? quickModEl.value : "";
       const mod = (rawQuickMod && rawQuickMod !== "__REFRESH_TTS_MODELS__")
         ? rawQuickMod
-        : ((quickModEl && quickModEl._prevValidModel) || (eng === "groq" ? "canopylabs/orpheus-v1-english" : "gemini-3.1-flash-tts-preview"));
+        : ((quickModEl && quickModEl._prevValidModel) || (eng === "groq" ? "canopylabs/orpheus-v1-english" : ""));
+      if (eng === "gemini" && !sanitizeGeminiTtsModel(mod)) {
+        showGeminiModelSelectionNotice("tts");
+        return;
+      }
       const sty = popup.querySelector("#ttsQuickStyle") ? popup.querySelector("#ttsQuickStyle").value : "radio";
       const rawQuickVoi = (selVoice && selVoice.value && !selVoice.value.startsWith("__download__")) ? selVoice.value : "";
       const voi = rawQuickVoi || getRememberedTtsVoice(eng, chosenTargetLang) || curVoice || "auto";
@@ -5310,30 +5318,71 @@ function updateSlotLangBadge(row, slot, isActive, langCode = null) {
 }
 
 // --- Transcriber Model Picker Subsystem ---
+const RETIRED_GEMINI_ASR_MODELS = [
+  "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-", "gemini-1.5-",
+  "gemini-3.1-flash-lite-preview", "gemini-3-pro-preview"
+];
+const RETIRED_GEMINI_TTS_MODELS = [
+  "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts",
+  "gemini-2.5-pro-preview-tts", "gemini-3.1-flash-live-preview"
+];
+
+function sanitizeGeminiAsrModel(val) {
+  const m = String(val || "").trim();
+  if (!m) return "";
+  const low = m.toLowerCase();
+  if (low === "gemini-2.5-flash-lite") return m;
+  if (RETIRED_GEMINI_ASR_MODELS.some(dep => low.includes(dep))) return "";
+  return m;
+}
+
+function sanitizeGeminiTtsModel(val) {
+  const m = String(val || "").trim();
+  if (!m || m === "__REFRESH_TTS_MODELS__") return "";
+  const low = m.toLowerCase();
+  if (low.startsWith("canopylabs/") || RETIRED_GEMINI_TTS_MODELS.some(dep => low.includes(dep))) return "";
+  return m;
+}
+
+function showGeminiModelSelectionNotice(kind = "transcribe") {
+  const msg = (kind === "tts")
+    ? (window.t
+        ? window.t(
+            "transcriber.gemini_tts_model_required",
+            {},
+            "⚠️ Выберите модель Gemini TTS (кнопка «Обновить список моделей»). Рекомендуем: gemini-3.8-flash-lite-tts (быстрая) или gemini-3.8-flash-tts (макс. качество)."
+          )
+        : "⚠️ Выберите модель Gemini TTS (кнопка «Обновить список моделей»). Рекомендуем: gemini-3.8-flash-lite-tts (быстрая) или gemini-3.8-flash-tts (макс. качество).")
+    : (window.t
+        ? window.t(
+            "transcriber.gemini_model_required",
+            {},
+            "⚠️ Выберите модель Gemini в настройках транскрибатора (обновите список моделей). Рекомендуем: gemini-3.5-flash-lite (быстрая и экономичная), gemini-3.8-flash или gemini-4-hydrogen (выше точность), gemini-3.5-transcribe (спец. ASR)."
+          )
+        : "⚠️ Выберите модель Gemini в настройках транскрибатора (обновите список моделей). Рекомендуем: gemini-3.5-flash-lite (быстрая и экономичная), gemini-3.8-flash или gemini-4-hydrogen (выше точность), gemini-3.5-transcribe (спец. ASR).");
+  showToast(msg, 6500);
+}
+
 const TRANSCRIBER_MODELS_META = {
-  "gemini-3.1-flash-lite": { name: "Gemini 3.1 Flash-Lite", badgeKey: "transcriber.model_badge_free", badge: "Free Tier", descKey: "transcriber.model_desc_31_flash_lite", desc: "⚡ Free Tier (Ultra-fast, for free API keys)" },
-  "gemini-3.5-flash": { name: "Gemini 3.5 Flash", badgeKey: "transcriber.model_badge_rec", badge: "Recommended", descKey: "transcriber.model_desc_35_flash", desc: "⚡ Optimal balance of speed and quality" },
-  "gemini-3.5-flash-lite": { name: "Gemini 3.5 Flash-Lite", badgeKey: "transcriber.model_badge_fast", badge: "Ultra-fast", descKey: "transcriber.model_desc_35_flash_lite", desc: "🚀 Minimum response latency on busy channels" },
-  "gemini-3.1-flash-lite-preview": { name: "Gemini 3.1 Flash-Lite Preview", badgeKey: "transcriber.model_badge_fast", badge: "Free Preview", descKey: "transcriber.model_desc_31_flash_lite_prev", desc: "⚡ Preview release of Flash-Lite" },
-  "gemini-3.6-flash": { name: "Gemini 3.6 Flash", badgeKey: "transcriber.model_badge_new", badge: "New Gen", descKey: "transcriber.model_desc_36_flash", desc: "✨ Improved recognition for noisy radio speech" },
-  "gemini-3.7-flash": { name: "Gemini 3.7 Flash", badgeKey: "transcriber.model_badge_new", badge: "Flash 3.7", descKey: "transcriber.model_desc_37_flash", desc: "⚡ New hybrid Flash model" },
+  "gemini-3.5-flash-lite": { name: "Gemini 3.5 Flash-Lite", badgeKey: "transcriber.model_badge_rec", badge: "Recommended", descKey: "transcriber.model_desc_35_flash_lite", desc: "🚀 Minimum response latency on busy channels" },
   "gemini-3.8-flash": { name: "Gemini 3.8 Flash", badgeKey: "transcriber.model_badge_new", badge: "Flash 3.8", descKey: "transcriber.model_desc_38_flash", desc: "⚡ Latest Flash release" },
+  "gemini-4-hydrogen": { name: "Gemini 4 Hydrogen", badgeKey: "transcriber.model_badge_new", badge: "Gemini 4", descKey: "transcriber.model_desc_4_hydrogen", desc: "⚡ Fast next-gen Gemini 4 multimodal model" },
+  "gemini-3.5-transcribe": { name: "Gemini 3.5 Transcribe", badge: "ASR", descKey: "transcriber.model_desc_35_transcribe", desc: "🎙️ Dedicated radio speech transcription" },
+  "gemini-3.6-flash": { name: "Gemini 3.6 Flash", badgeKey: "transcriber.model_badge_new", badge: "Stable Flash", descKey: "transcriber.model_desc_36_flash", desc: "✨ Improved recognition for noisy radio speech" },
+  "gemini-4-argon": { name: "Gemini 4 Argon", badgeKey: "transcriber.model_badge_pro", badge: "Gemini 4", descKey: "transcriber.model_desc_4_argon", desc: "🧠 Efficient Gemini 4 reasoning model" },
+  "gemini-4-neon": { name: "Gemini 4 Neon", badgeKey: "transcriber.model_badge_pro", badge: "Gemini 4", descKey: "transcriber.model_desc_4_neon", desc: "🧠 Frontier Gemini 4 accuracy & speed" },
+  "gemini-4-carbon": { name: "Gemini 4 Carbon", badgeKey: "transcriber.model_badge_pro", badge: "Gemini 4", descKey: "transcriber.model_desc_4_carbon", desc: "🧠 Flagship Gemini 4 maximum accuracy" },
   "gemini-flash-latest": { name: "Gemini Flash Latest", badgeKey: "transcriber.model_badge_auto", badge: "Auto Flash", descKey: "transcriber.model_desc_flash_latest", desc: "🔄 Latest stable Flash model" },
   "gemini-flash-lite-latest": { name: "Gemini Flash-Lite Latest", badgeKey: "transcriber.model_badge_auto_lite", badge: "Auto Lite", descKey: "transcriber.model_desc_flash_lite_latest", desc: "🔄 Latest stable Flash-Lite model" },
-  "gemini-2.5-flash": { name: "Gemini 2.5 Flash", badge: "Flash 2.5", descKey: "transcriber.model_desc_25_flash", desc: "⚡ Stable production Flash model" },
+  "gemini-3.1-flash-lite": { name: "Gemini 3.1 Flash-Lite", badgeKey: "transcriber.model_badge_free", badge: "Free Tier", descKey: "transcriber.model_desc_31_flash_lite", desc: "⚡ Legacy lightweight Flash-Lite (until May 2027)" },
   "gemini-2.5-flash-lite": { name: "Gemini 2.5 Flash-Lite", badge: "Lite 2.5", descKey: "transcriber.model_desc_25_flash_lite", desc: "⚡ Lightweight stable Flash-Lite model" },
-  "gemini-3.5-transcribe": { name: "Gemini 3.5 Transcribe", badge: "ASR", descKey: "transcriber.model_desc_35_transcribe", desc: "🎙️ Dedicated radio speech transcription" },
   "gemini-3.1-pro-preview": { name: "Gemini 3.1 Pro", badgeKey: "transcriber.model_badge_pro", badge: "Pro", descKey: "transcriber.model_desc_31_pro", desc: "🧠 Flagship model with deep radio jargon understanding" },
-  "gemini-2.5-pro": { name: "Gemini 2.5 Pro", badgeKey: "transcriber.model_badge_pro", badge: "Pro", descKey: "transcriber.model_desc_25_pro", desc: "🧠 High-accuracy contextual speech analysis" },
 };
 
 const TTS_MODELS_META = {
-  "gemini-3.1-flash-tts-preview": { name: "Gemini 3.1 Flash TTS Preview", badgeKey: "transcriber.model_badge_rec", badge: "Recommended", descKey: "transcriber.tts_model_desc_31_flash", desc: "Latest TTS: low latency, 30 voices, streaming & multi-speaker support." },
-  "gemini-3.8-flash-lite-tts": { name: "Gemini 3.8 Flash-Lite TTS", badgeKey: "transcriber.model_badge_fast", badge: "Fast TTS", descKey: "transcriber.tts_model_desc_38_flash_lite", desc: "Lightweight Text-to-Speech model with ultra-low latency." },
+  "gemini-3.8-flash-lite-tts": { name: "Gemini 3.8 Flash-Lite TTS", badgeKey: "transcriber.model_badge_rec", badge: "Recommended", descKey: "transcriber.tts_model_desc_38_flash_lite", desc: "Lightweight Text-to-Speech model with ultra-low latency." },
   "gemini-3.8-flash-tts": { name: "Gemini 3.8 Flash TTS", badge: "TTS", descKey: "transcriber.tts_model_desc_38_flash", desc: "Full-scale high-quality Text-to-Speech model." },
-  "gemini-2.5-flash-preview-tts": { name: "Gemini 2.5 Flash TTS Preview", badgeKey: "transcriber.model_badge_fast", badge: "Fast", descKey: "transcriber.tts_model_desc_25_flash", desc: "Fast and cost-effective speech generation with minimal latency." },
-  "gemini-2.5-pro-preview-tts": { name: "Gemini 2.5 Pro TTS Preview", badgeKey: "transcriber.model_badge_pro", badge: "Pro", descKey: "transcriber.tts_model_desc_25_pro", desc: "Studio-quality speech synthesis — paid tier only." },
-  "gemini-3.1-flash-live-preview": { name: "Gemini 3.1 Flash Live", badgeKey: "transcriber.model_badge_new", badge: "Live Voice", descKey: "transcriber.tts_model_desc_31_live", desc: "Interactive real-time voice model for Live API." },
+  "gemini-3.8-live": { name: "Gemini 3.8 Live", badgeKey: "transcriber.model_badge_new", badge: "Live Voice", descKey: "transcriber.tts_model_desc_38_live", desc: "Stable real-time voice model for Live API." },
 };
 
 function getLocalizedModelLabel(m, isTts = false) {
@@ -5355,24 +5404,32 @@ function getLocalizedModelLabel(m, isTts = false) {
 function renderTranscriberModelOptions(selectEl) {
   const el = selectEl || document.getElementById("optTranscriberModel");
   if (!el) return;
-  const curVal = el.value || localStorage.getItem("proxdmr_transcribe_model") || "gemini-3.1-flash-lite";
+  const curVal = sanitizeGeminiAsrModel(el.value || (window.transcriberSettings && window.transcriberSettings.model) || localStorage.getItem("proxdmr_transcribe_model") || "");
 
   const models = (cachedTranscriberModels && cachedTranscriberModels.length > 0)
     ? cachedTranscriberModels.filter(m => {
         if (!m) return false;
         const id = (m.id || "").toLowerCase();
-        return !id.includes("tts");
+        return !id.includes("tts") && Boolean(sanitizeGeminiAsrModel(m.id));
       })
     : DEFAULT_TRANSCRIBER_MODELS;
 
   el.innerHTML = "";
+  const placeholderOpt = document.createElement("option");
+  placeholderOpt.value = "";
+  placeholderOpt.textContent = window.t
+    ? window.t("transcriber.select_gemini_model_placeholder", {}, "— Выберите модель Gemini —")
+    : "— Выберите модель Gemini —";
+  if (!curVal) placeholderOpt.selected = true;
+  el.appendChild(placeholderOpt);
+
   models.forEach(m => {
     const info = getLocalizedModelLabel(m, false);
     const opt = document.createElement("option");
     opt.value = m.id;
     opt.textContent = info.label;
     if (info.title) opt.title = info.title;
-    if (m.id === curVal) opt.selected = true;
+    if (curVal && m.id === curVal) opt.selected = true;
     el.appendChild(opt);
   });
   if (curVal && !Array.from(el.options).some(o => o.value === curVal)) {
@@ -5389,14 +5446,11 @@ const REFRESH_TTS_MODELS_VALUE = "__REFRESH_TTS_MODELS__";
 
 function getDefaultGeminiTtsModels() {
   const bRec = window.t ? window.t("transcriber.model_badge_rec", {}, "Recommended") : "Recommended";
-  const bFast = window.t ? window.t("transcriber.model_fast", {}, "Fast") : "Fast";
   const bQual = window.t ? window.t("transcriber.model_qual", {}, "Quality") : "Quality";
   return [
-    { id: "gemini-3.1-flash-tts-preview", label: `Gemini 3.1 Flash TTS Preview (⚡ ${bRec})` },
-    { id: "gemini-3.8-flash-lite-tts", label: `Gemini 3.8 Flash-Lite TTS (${bFast})` },
+    { id: "gemini-3.8-flash-lite-tts", label: `Gemini 3.8 Flash-Lite TTS (⚡ ${bRec})` },
     { id: "gemini-3.8-flash-tts", label: `Gemini 3.8 Flash TTS (${bQual})` },
-    { id: "gemini-2.5-flash-preview-tts", label: "Gemini 2.5 Flash TTS Preview (Free)" },
-    { id: "gemini-2.5-pro-preview-tts", label: "Gemini 2.5 Pro TTS Preview (Pro)" }
+    { id: "gemini-3.8-live", label: "Gemini 3.8 Live (🎙️ Live Voice)" }
   ];
 }
 
@@ -5437,13 +5491,10 @@ function _formatGeminiTtsOptionLabel(m) {
     return { label: m.label, title: m.title || m.description || "" };
   }
   const bRec = window.t ? window.t("transcriber.model_badge_rec", {}, "Recommended") : "Recommended";
-  const bFast = window.t ? window.t("transcriber.model_fast", {}, "Fast") : "Fast";
   const bQual = window.t ? window.t("transcriber.model_qual", {}, "Quality") : "Quality";
-  if (id === "gemini-3.1-flash-tts-preview") return { label: `Gemini 3.1 Flash TTS Preview (⚡ ${bRec})`, title: m.description || "" };
-  if (id === "gemini-3.8-flash-lite-tts") return { label: `Gemini 3.8 Flash-Lite TTS (${bFast})`, title: m.description || "" };
+  if (id === "gemini-3.8-flash-lite-tts") return { label: `Gemini 3.8 Flash-Lite TTS (⚡ ${bRec})`, title: m.description || "" };
   if (id === "gemini-3.8-flash-tts") return { label: `Gemini 3.8 Flash TTS (${bQual})`, title: m.description || "" };
-  if (id === "gemini-2.5-flash-preview-tts") return { label: "Gemini 2.5 Flash TTS Preview (Free)", title: m.description || "" };
-  if (id === "gemini-2.5-pro-preview-tts") return { label: "Gemini 2.5 Pro TTS Preview (Pro)", title: m.description || "" };
+  if (id === "gemini-3.8-live") return { label: "Gemini 3.8 Live (🎙️ Live Voice)", title: m.description || "" };
   const info = getLocalizedModelLabel(m, true);
   return { label: info.label || m.name || id, title: info.title || m.description || "" };
 }
@@ -5458,23 +5509,31 @@ function renderTtsModelOptions(selectEl, preferredVal = null) {
     if (optEng && optEng.value === "groq") return;
   }
 
-  const rawCur = (preferredVal && preferredVal !== REFRESH_TTS_MODELS_VALUE)
+  const rawCur = (preferredVal !== null && preferredVal !== undefined && preferredVal !== REFRESH_TTS_MODELS_VALUE)
     ? preferredVal
     : ((el.value && el.value !== REFRESH_TTS_MODELS_VALUE)
       ? el.value
-      : (el._prevValidModel || (window.transcriberSettings && window.transcriberSettings.tts_model) || localStorage.getItem("proxdmr_tts_model") || "gemini-3.1-flash-tts-preview"));
-  const curVal = (rawCur && rawCur !== REFRESH_TTS_MODELS_VALUE && !String(rawCur).startsWith("canopylabs/"))
-    ? String(rawCur)
-    : "gemini-3.1-flash-tts-preview";
+      : (el._prevValidModel || (window.transcriberSettings && window.transcriberSettings.tts_model) || localStorage.getItem("proxdmr_tts_model") || ""));
+  const curVal = sanitizeGeminiTtsModel(rawCur);
 
-  const models = _loadCachedTtsModelsFromLS() || getDefaultGeminiTtsModels();
+  const rawModels = _loadCachedTtsModelsFromLS() || getDefaultGeminiTtsModels();
+  const models = rawModels.filter(m => Boolean(sanitizeGeminiTtsModel(m.id || m.value)));
   const refreshLabel = window.t
     ? window.t("transcriber.refresh_tts_models", {}, "🔄 Обновить список моделей")
     : "🔄 Обновить список моделей";
 
   el.innerHTML = "";
 
-  // First option: action item to refresh Gemini TTS models list from API
+  // Placeholder when no Gemini TTS model is explicitly chosen
+  const placeholderOpt = document.createElement("option");
+  placeholderOpt.value = "";
+  placeholderOpt.textContent = window.t
+    ? window.t("transcriber.select_gemini_tts_model_placeholder", {}, "— Выберите модель Gemini TTS —")
+    : "— Выберите модель Gemini TTS —";
+  if (!curVal) placeholderOpt.selected = true;
+  el.appendChild(placeholderOpt);
+
+  // Action item to refresh Gemini TTS models list from API
   const refreshOpt = document.createElement("option");
   refreshOpt.value = REFRESH_TTS_MODELS_VALUE;
   refreshOpt.textContent = refreshLabel;
@@ -5490,7 +5549,7 @@ function renderTtsModelOptions(selectEl, preferredVal = null) {
     opt.value = id;
     opt.textContent = fmt.label;
     if (fmt.title) opt.title = fmt.title;
-    if (id === curVal) opt.selected = true;
+    if (curVal && id === curVal) opt.selected = true;
     el.appendChild(opt);
   });
 
@@ -5503,20 +5562,21 @@ function renderTtsModelOptions(selectEl, preferredVal = null) {
     el.appendChild(opt);
   }
 
-  // Guarantee a real model (never the action option) is selected
-  if (!el.value || el.value === REFRESH_TTS_MODELS_VALUE) {
-    const firstModelOpt = Array.from(el.options).find(o => o.value !== REFRESH_TTS_MODELS_VALUE);
-    if (firstModelOpt) el.value = firstModelOpt.value;
+  // Never leave the action item selected; allow empty placeholder when unselected
+  if (el.value === REFRESH_TTS_MODELS_VALUE) {
+    el.value = curVal || "";
   }
-  el._prevValidModel = el.value;
+  el._prevValidModel = (el.value && el.value !== REFRESH_TTS_MODELS_VALUE) ? el.value : "";
 }
 window.renderTtsModelOptions = renderTtsModelOptions;
 
 async function refreshGeminiTtsModels(triggerSelectEl = null) {
   const targetEl = triggerSelectEl || document.getElementById("optTtsModel");
-  const prevVal = (targetEl && targetEl._prevValidModel && targetEl._prevValidModel !== REFRESH_TTS_MODELS_VALUE)
-    ? targetEl._prevValidModel
-    : ((window.transcriberSettings && window.transcriberSettings.tts_model) || localStorage.getItem("proxdmr_tts_model") || "gemini-3.1-flash-tts-preview");
+  const prevVal = sanitizeGeminiTtsModel(
+    (targetEl && targetEl._prevValidModel && targetEl._prevValidModel !== REFRESH_TTS_MODELS_VALUE)
+      ? targetEl._prevValidModel
+      : ((window.transcriberSettings && window.transcriberSettings.tts_model) || localStorage.getItem("proxdmr_tts_model") || "")
+  );
 
   // Restore previous valid model immediately so the action text never sticks in the select trigger
   if (targetEl && prevVal) {
@@ -5593,46 +5653,11 @@ window.refreshGeminiTtsModels = refreshGeminiTtsModels;
 
 const DEFAULT_TRANSCRIBER_MODELS = [
   {
-    id: "gemini-3.1-flash-lite",
-    name: "Gemini 3.1 Flash-Lite",
-    badge: "Free Tier",
-    badgeType: "fast",
-    description: "⚡ Free Tier (Ultra-fast, for free API keys)"
-  },
-  {
-    id: "gemini-3.5-flash",
-    name: "Gemini 3.5 Flash",
-    badge: "Recommended",
-    badgeType: "recommended",
-    description: "⚡ Optimal balance of speed and quality"
-  },
-  {
     id: "gemini-3.5-flash-lite",
     name: "Gemini 3.5 Flash-Lite",
-    badge: "Ultra-Fast",
-    badgeType: "fast",
+    badge: "Recommended",
+    badgeType: "recommended",
     description: "🚀 Minimum response latency in busy traffic"
-  },
-  {
-    id: "gemini-3.1-flash-lite-preview",
-    name: "Gemini 3.1 Flash-Lite Preview",
-    badge: "Free Preview",
-    badgeType: "fast",
-    description: "⚡ Flash-Lite preview release"
-  },
-  {
-    id: "gemini-3.6-flash",
-    name: "Gemini 3.6 Flash",
-    badge: "Next Gen",
-    badgeType: "new",
-    description: "✨ Improved noisy speech recognition"
-  },
-  {
-    id: "gemini-3.7-flash",
-    name: "Gemini 3.7 Flash",
-    badge: "Flash 3.7",
-    badgeType: "new",
-    description: "⚡ New hybrid Flash model"
   },
   {
     id: "gemini-3.8-flash",
@@ -5640,6 +5665,48 @@ const DEFAULT_TRANSCRIBER_MODELS = [
     badge: "Flash 3.8",
     badgeType: "new",
     description: "⚡ Latest Flash generation"
+  },
+  {
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    badge: "Gemini 4",
+    badgeType: "new",
+    description: "⚡ Fast next-gen Gemini 4 multimodal model"
+  },
+  {
+    id: "gemini-3.5-transcribe",
+    name: "Gemini 3.5 Transcribe",
+    badge: "ASR",
+    badgeType: "default",
+    description: "🎙️ Amateur radio speech recognition"
+  },
+  {
+    id: "gemini-3.6-flash",
+    name: "Gemini 3.6 Flash",
+    badge: "Stable Flash",
+    badgeType: "new",
+    description: "✨ Improved noisy speech recognition"
+  },
+  {
+    id: "gemini-4-argon",
+    name: "Gemini 4 Argon",
+    badge: "Gemini 4",
+    badgeType: "pro",
+    description: "🧠 Efficient Gemini 4 reasoning model"
+  },
+  {
+    id: "gemini-4-neon",
+    name: "Gemini 4 Neon",
+    badge: "Gemini 4",
+    badgeType: "pro",
+    description: "🧠 Frontier Gemini 4 accuracy & speed"
+  },
+  {
+    id: "gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    badge: "Gemini 4",
+    badgeType: "pro",
+    description: "🧠 Flagship Gemini 4 maximum accuracy"
   },
   {
     id: "gemini-flash-latest",
@@ -5656,11 +5723,11 @@ const DEFAULT_TRANSCRIBER_MODELS = [
     description: "🔄 Latest lightweight Lite release"
   },
   {
-    id: "gemini-2.5-flash",
-    name: "Gemini 2.5 Flash",
-    badge: "Flash 2.5",
-    badgeType: "default",
-    description: "⚡ Stable production Flash model"
+    id: "gemini-3.1-flash-lite",
+    name: "Gemini 3.1 Flash-Lite",
+    badge: "Free Tier",
+    badgeType: "fast",
+    description: "⚡ Legacy lightweight Flash-Lite (until May 2027)"
   },
   {
     id: "gemini-2.5-flash-lite",
@@ -5670,25 +5737,11 @@ const DEFAULT_TRANSCRIBER_MODELS = [
     description: "⚡ Lightweight stable Flash-Lite model"
   },
   {
-    id: "gemini-3.5-transcribe",
-    name: "Gemini 3.5 Transcribe",
-    badge: "ASR",
-    badgeType: "default",
-    description: "🎙️ Amateur radio speech recognition"
-  },
-  {
     id: "gemini-3.1-pro-preview",
     name: "Gemini 3.1 Pro",
     badge: "Pro",
     badgeType: "pro",
     description: "🧠 Flagship model with deep radio jargon understanding"
-  },
-  {
-    id: "gemini-2.5-pro",
-    name: "Gemini 2.5 Pro",
-    badge: "Pro",
-    badgeType: "pro",
-    description: "🧠 High-accuracy contextual speech analysis"
   }
 ];
 
@@ -5753,15 +5806,14 @@ async function loadTranscriberModelsCache() {
 }
 
 function getCurrentTranscriberModel() {
-  let m = (window.transcriberSettings && window.transcriberSettings.model) ? window.transcriberSettings.model : null;
+  let m = (window.transcriberSettings && window.transcriberSettings.model) ? window.transcriberSettings.model : "";
   if (!m) {
     const optModel = document.getElementById("optTranscriberModel");
     if (optModel && optModel.value) {
       m = optModel.value;
     }
   }
-  if (!m) m = "gemini-3.1-flash-lite";
-  return m;
+  return sanitizeGeminiAsrModel(m);
 }
 
 async function selectTranscriberModel(modelId, modelName) {
@@ -5876,7 +5928,7 @@ function openTxtQuickSettingsPopover(targetBadge, row, slot) {
   let curRecEngine = (s.transcriber_engine || s.engine || localStorage.getItem("proxdmr_rec_engine") || "groq").toLowerCase();
   if (!["groq", "gemini", "rumble"].includes(curRecEngine)) curRecEngine = "groq";
   let curTransEngine = (s.translation_engine || localStorage.getItem("proxdmr_trans_engine") || "groq").toLowerCase();
-  const curModel = s.model || getCurrentTranscriberModel() || "gemini-3.5-flash";
+  const curModel = sanitizeGeminiAsrModel(s.model || getCurrentTranscriberModel() || "");
   const optNoTrEl = document.getElementById("optTranscriberNoTranslate");
   const isNoTranslate = (s.target_lang === "none") || Boolean(optNoTrEl && optNoTrEl.checked);
   const optSemEl = document.getElementById("optSemanticOptimization");
@@ -8303,6 +8355,11 @@ function initSpeechRecognitionFrame() {
       try { localStorage.setItem("proxdmr_rec_engine", optRecEng.value); } catch (_) {}
       updateRecApiKeyUI(optRecEng.value);
       refreshSettingsSourceLang();
+      if (optRecEng.value === "gemini") {
+        const mEl = document.getElementById("optTranscriberModel");
+        const curM = sanitizeGeminiAsrModel((mEl && mEl.value) || (window.transcriberSettings && window.transcriberSettings.model) || "");
+        if (!curM) showGeminiModelSelectionNotice("transcribe");
+      }
     });
   }
 
@@ -8312,6 +8369,11 @@ function initSpeechRecognitionFrame() {
       try { localStorage.setItem("proxdmr_trans_engine", optTransEng.value); } catch (_) {}
       updateTransApiKeyUI(optTransEng.value);
       refreshSettingsSourceLang();
+      if (optTransEng.value === "gemini") {
+        const mEl = document.getElementById("optTranscriberModel");
+        const curM = sanitizeGeminiAsrModel((mEl && mEl.value) || (window.transcriberSettings && window.transcriberSettings.model) || "");
+        if (!curM) showGeminiModelSelectionNotice("transcribe");
+      }
     });
   }
 
@@ -8368,7 +8430,7 @@ function initGeminiTtsFrame() {
     if (optTtsModel) {
       if (isGemini) {
         if (lblTtsModel) lblTtsModel.textContent = window.t ? window.t("transcriber.tts_model_lbl", {}, "🤖 Gemini TTS Model:") : "🤖 Gemini TTS Model:";
-        const savedMod = (window.transcriberSettings && window.transcriberSettings.tts_model) || localStorage.getItem("proxdmr_tts_model") || "gemini-3.1-flash-tts-preview";
+        const savedMod = sanitizeGeminiTtsModel((window.transcriberSettings && window.transcriberSettings.tts_model) || localStorage.getItem("proxdmr_tts_model") || "");
         renderTtsModelOptions(optTtsModel, savedMod);
       } else if (isGroq) {
         if (lblTtsModel) lblTtsModel.textContent = window.t ? window.t("transcriber.tts_model_groq_lbl", {}, "⚡ Groq TTS Model:") : "⚡ Groq TTS Model:";
@@ -8398,6 +8460,9 @@ function initGeminiTtsFrame() {
     optEngine._wired = true;
     optEngine.addEventListener('change', async () => {
       updateEngineUI();
+      if (optEngine.value === "gemini" && !sanitizeGeminiTtsModel(document.getElementById("optTtsModel")?.value)) {
+        showGeminiModelSelectionNotice("tts");
+      }
       const effLang = resolveCurrentTargetLang();
       const optVoi = document.getElementById("optTtsVoice");
       const hint = document.getElementById("ttsVoiceHint");
@@ -8618,7 +8683,11 @@ function initGeminiTtsFrame() {
     const rawTestMod = optTtsModel ? optTtsModel.value : "";
     const model = (rawTestMod && rawTestMod !== REFRESH_TTS_MODELS_VALUE)
       ? rawTestMod
-      : ((optTtsModel && optTtsModel._prevValidModel) || (engine === 'groq' ? 'canopylabs/orpheus-v1-english' : 'gemini-3.1-flash-tts-preview'));
+      : ((optTtsModel && optTtsModel._prevValidModel) || (engine === 'groq' ? 'canopylabs/orpheus-v1-english' : ''));
+    if (engine === 'gemini' && !sanitizeGeminiTtsModel(model)) {
+      showGeminiModelSelectionNotice("tts");
+      return;
+    }
     const style = optTtsStyle ? optTtsStyle.value : 'radio';
     const voice = (optTtsVoice && optTtsVoice.value && !optTtsVoice.value.startsWith('__download__')) ? optTtsVoice.value : (engine === 'groq' ? 'troy' : 'auto');
     const speed = 1.0;
@@ -8945,7 +9014,8 @@ function initTranscriberSettings() {
               return val.includes("tts") || val.includes("live") || val.includes("audio");
             });
             const has38 = opts.some(o => (o.value || "") === "gemini-3.8-flash-lite-tts");
-            if (!hasTts || !has38) {
+            const hasRetiredTts = opts.some(o => (o.value || "") === "gemini-3.1-flash-tts-preview");
+            if (!hasTts || !has38 || hasRetiredTts) {
               // Cache was poisoned or outdated — purge it and retain default TTS options
               localStorage.removeItem(LS_TTS_OPTS);
               localStorage.removeItem(LS_TTS_MODEL);
@@ -8959,8 +9029,9 @@ function initTranscriberSettings() {
               const txt = (o.text || "").toLowerCase();
               return !val.includes("tts") && !txt.includes("tts");
             });
-            const hasFlashLite = opts.some(o => (o.value || "") === "gemini-3.1-flash-lite");
-            if (opts.length === 0 || !hasFlashLite) {
+            const hasFlashLite = opts.some(o => (o.value || "") === "gemini-3.5-flash-lite");
+            const hasRetiredAsr = opts.some(o => (o.value || "") === "gemini-3.1-flash-lite-preview");
+            if (opts.length === 0 || !hasFlashLite || hasRetiredAsr) {
               // Cache was outdated — purge it and retain default options
               localStorage.removeItem(LS_TRANSCRIBE_OPTS);
               return;
@@ -9022,11 +9093,11 @@ function initTranscriberSettings() {
   renderTargetLangSelect(optTargetLang);
 
   // Restore selected value from LS if present
-  const savedTranscribeModel = localStorage.getItem(LS_TRANSCRIBE_MODEL);
+  const savedTranscribeModel = sanitizeGeminiAsrModel(localStorage.getItem(LS_TRANSCRIBE_MODEL));
   if (savedTranscribeModel && optModel && Array.from(optModel.options).some(o => o.value === savedTranscribeModel)) {
     optModel.value = savedTranscribeModel;
   }
-  const savedTtsModel = localStorage.getItem(LS_TTS_MODEL);
+  const savedTtsModel = sanitizeGeminiTtsModel(localStorage.getItem(LS_TTS_MODEL));
   if (savedTtsModel && savedTtsModel !== REFRESH_TTS_MODELS_VALUE && optTtsModel && Array.from(optTtsModel.options).some(o => o.value === savedTtsModel)) {
     optTtsModel.value = savedTtsModel;
     optTtsModel._prevValidModel = savedTtsModel;
@@ -9481,7 +9552,7 @@ function initTranscriberSettings() {
       const sourceLangVal = optSourceLang && optSourceLang.value ? optSourceLang.value : "auto";
       const targetLangVal = isNoTrans ? "none" : (optTargetLang && optTargetLang.value ? optTargetLang.value : "ru");
 
-      const chosenTtsEng = optTtsEngine ? optTtsEngine.value : "gemini";
+      const chosenTtsEng = optTtsEngine ? optTtsEngine.value : "piper";
       const normSaveLang = (targetLangVal || "ru").toLowerCase().trim().split(/[-_]/)[0];
       const effSaveLang = normSaveLang === "ua" ? "uk" : normSaveLang;
       if (chosenTtsEng === "silero" && targetLangVal !== "none" && !SILERO_SUPPORTED_LANGUAGES.includes(effSaveLang)) {
@@ -9528,6 +9599,18 @@ function initTranscriberSettings() {
       const sKeys = window.transcriberSettings || {};
       const gemFlags = getEngineKeyModeFlags("gemini");
       const groqFlags = getEngineKeyModeFlags("groq");
+      const selectedAsrModel = sanitizeGeminiAsrModel(optModel ? optModel.value : "");
+      const selectedTtsModel = (chosenTtsEng === "groq")
+        ? ((optTtsModel && optTtsModel.value) || "canopylabs/orpheus-v1-english")
+        : sanitizeGeminiTtsModel((optTtsModel && optTtsModel.value && optTtsModel.value !== REFRESH_TTS_MODELS_VALUE) ? optTtsModel.value : (optTtsModel && optTtsModel._prevValidModel));
+      if ((recEng === "gemini" || (transEng === "gemini" && targetLangVal !== "none")) && !selectedAsrModel) {
+        showGeminiModelSelectionNotice("transcribe");
+        return;
+      }
+      if (chosenTtsEng === "gemini" && !selectedTtsModel) {
+        showGeminiModelSelectionNotice("tts");
+        return;
+      }
       const payload = {
         enabled: true,
         api_key: getCachedTranscriberKey("gemini"),
@@ -9540,16 +9623,14 @@ function initTranscriberSettings() {
         groq_use_first_key: groqFlags.useFirst,
         groq_use_other_keys: groqFlags.useOther,
         groq_use_first_key_only: Boolean(groqFlags.useFirst && !groqFlags.useOther),
-        model: optModel ? optModel.value : "gemini-3.5-flash",
+        model: selectedAsrModel,
         transcriber_engine: recEng,
         translation_engine: transEng,
         semantic_optimization: (optSemanticOptimization ? optSemanticOptimization.checked : false),
         source_lang: sourceLangVal,
         target_lang: targetLangVal,
-        tts_engine: optTtsEngine ? optTtsEngine.value : "gemini",
-        tts_model: (optTtsModel && optTtsModel.value && optTtsModel.value !== REFRESH_TTS_MODELS_VALUE)
-          ? optTtsModel.value
-          : ((optTtsModel && optTtsModel._prevValidModel) || "gemini-3.1-flash-tts-preview"),
+        tts_engine: chosenTtsEng,
+        tts_model: selectedTtsModel,
         tts_voice: (() => {
           const chosenEng = optTtsEngine ? optTtsEngine.value : "gemini";
           const rawV = (optTtsVoice && optTtsVoice.value && !optTtsVoice.value.startsWith("__download__")) ? optTtsVoice.value : "";

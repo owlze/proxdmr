@@ -16,24 +16,27 @@ import {
   setWsReconnectTimer,
   clearWsReconnectTimer
 } from './watchdog.js?v=2.9.765';
-import { getVuState, ensureVuMeterLoop, updateHotspotVuMeter } from '../audio/dsp.js?v=2.9.842';
+import { getVuState, ensureVuMeterLoop, updateHotspotVuMeter } from '../audio/dsp.js?v=2.9.860';
 import { getHotspotMute, getHotspotTsAudioMode, syncAllSlotMutesToServer, updateCardRecUI, updateAllHotspotRecUI } from '../audio/routing.js?v=2.9.841';
-import {
-  handleCallTranscription,
-  handlePipelineStage,
-  handleTranscriptionError,
-  handleTtsSpeech,
-  handleTtsError,
-  updateCallLogTranscription,
-  syncAllTranscribeSlotsToServer,
-  disableAllTranscribe,
-  disableHotspotTranscribe
-} from '../dmr/transcriber.js?v=2.9.841';
-import { renderTranscriptionSummary } from '../dmr/transcription.js?v=2.9.830';
-import { renderQuickMemButtons } from '../dmr/quick-assign.js?v=2.9.787';
-import { hydrateServerCollections } from '../settings/sync.js?v=2.9.841';
 import { updateApkUpdateUI } from '../core/updater.js?v=2.9.711';
 import { setHapticEnabled, setHapticDuration } from '../core/haptic.js?v=2.9.711';
+
+const _callWin = (fnName, ...args) =>
+  (typeof window !== "undefined" && typeof window[fnName] === "function")
+    ? window[fnName](...args)
+    : undefined;
+const handleCallTranscription = (...args) => _callWin("handleCallTranscription", ...args);
+const handlePipelineStage = (...args) => _callWin("handlePipelineStage", ...args);
+const handleTranscriptionError = (...args) => _callWin("handleTranscriptionError", ...args);
+const handleTtsSpeech = (...args) => _callWin("handleTtsSpeech", ...args);
+const handleTtsError = (...args) => _callWin("handleTtsError", ...args);
+const updateCallLogTranscription = (...args) => _callWin("updateCallLogTranscription", ...args);
+const syncAllTranscribeSlotsToServer = (...args) => _callWin("syncAllTranscribeSlotsToServer", ...args);
+const disableAllTranscribe = (...args) => _callWin("disableAllTranscribe", ...args);
+const disableHotspotTranscribe = (...args) => _callWin("disableHotspotTranscribe", ...args);
+const renderTranscriptionSummary = (...args) => _callWin("renderTranscriptionSummary", ...args);
+const renderQuickMemButtons = (...args) => _callWin("renderQuickMemButtons", ...args);
+const hydrateServerCollections = (...args) => _callWin("hydrateServerCollections", ...args);
 
 // State variables declared in module scope
 export let ws = null;
@@ -1722,8 +1725,8 @@ export function handleServerMessage(msg) {
           });
         }
 
-        // Sync AGC state from server
-        if (msg.state.agc) {
+        // Sync legacy AGC toggle only if structured client_settings will not hydrate presets right below
+        if (msg.state.agc && !(msg.client_settings && typeof msg.client_settings === "object" && msg.client_settings.audio_rx)) {
           const agcEnabled = msg.state.agc.enabled !== false;
           localStorage.setItem("proxdmr_agc", agcEnabled ? "true" : "false");
           localStorage.setItem("proxdmr_agc_default", agcEnabled ? "true" : "false");
@@ -1732,9 +1735,6 @@ export function handleServerMessage(msg) {
           });
           const mainAgcChk = document.getElementById("agcToggle");
           if (mainAgcChk) mainAgcChk.checked = agcEnabled;
-          if (msg.state.agc.profile && window.updateAgcUI) {
-            window.updateAgcUI(msg.state.agc.profile, msg.state.agc.max_gain_db, msg.state.agc.min_gain_db, msg.state.agc.hang_time);
-          }
         }
         updateAllVolumeAndMuteUI();
         if (msg.client_settings && typeof msg.client_settings === "object" && Object.keys(msg.client_settings).length > 0) {
@@ -2041,8 +2041,13 @@ export function handleServerMessage(msg) {
       });
       const mainAgcChk = document.getElementById("agcToggle");
       if (mainAgcChk) mainAgcChk.checked = agcEnabled;
-      if (msg.profile && window.updateAgcUI) {
-        window.updateAgcUI(msg.profile, msg.max_gain_db, msg.min_gain_db, msg.hang_time);
+      const rxAgcChk = document.getElementById("chkAgcEnable");
+      if (rxAgcChk) rxAgcChk.checked = agcEnabled;
+      if (window.audioPlayer && typeof window.audioPlayer.setRxAgcConfig === "function") {
+        window.audioPlayer.setRxAgcConfig({ enabled: agcEnabled });
+      }
+      if (typeof window.updateAgcUI === "function") {
+        window.updateAgcUI();
       }
       if (msg.profile) {
         localStorage.setItem("proxdmr_agc_profile", msg.profile);

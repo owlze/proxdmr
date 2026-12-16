@@ -15,15 +15,118 @@ Features:
 
 import asyncio
 import hashlib
+import json
 import logging
 import math
+import os
 import re
+import ssl
 import struct
 import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
 from typing import Callable, Optional, Dict, Any
 import numpy as np
 
 logger = logging.getLogger("proxdmr.allstar")
+
+APPAUTH_REQUEST_URL = "https://api.allstarlink.org/v1/appauth/request"
+APPAUTH_CLIENT_ID_FILE = Path(__file__).resolve().parent / "data" / "asl_appauth_client_id.txt"
+_APPAUTH_CACHED_CLIENT_ID: Optional[str] = None
+_APPAUTH_RATE_LOCK: Optional[asyncio.Lock] = None
+_LAST_APPAUTH_REQ_MONO: float = 0.0
+
+
+def get_or_create_appauth_client_id() -> str:
+    """Returns persistent UUIDv4 client-id per ASL002 standard (generated once per installation)."""
+    global _APPAUTH_CACHED_CLIENT_ID
+    if _APPAUTH_CACHED_CLIENT_ID:
+        return _APPAUTH_CACHED_CLIENT_ID
+    try:
+        if APPAUTH_CLIENT_ID_FILE.is_file():
+            raw = APPAUTH_CLIENT_ID_FILE.read_text(encoding="utf-8").strip()
+            parsed = str(uuid.UUID(raw))
+            _APPAUTH_CACHED_CLIENT_ID = parsed
+            return parsed
+    except Exception:
+        pass
+    new_id = str(uuid.uuid4())
+    try:
+        APPAUTH_CLIENT_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
+        APPAUTH_CLIENT_ID_FILE.write_text(new_id + "\n", encoding="utf-8")
+    except Exception as exc:
+        logger.warning(f"[ALLSTAR-APPAUTH] Could not persist client-id file: {exc}")
+    _APPAUTH_CACHED_CLIENT_ID = new_id
+    return new_id
+
+
+def normalize_appauth_callsign(raw_callsign: str) -> str:
+    """Extracts clean alphanumeric base callsign (1..64 chars, upper case) required by ASL002."""
+    base = str(raw_callsign or "").strip().split("/")[0].split("-")[0]
+    clean = re.sub(r"[^A-Za-z0-9]", "", base).upper()
+    return clean[:64]
+
+
+def _request_appauth_token_sync(username: str, password: str) -> Dict[str, Any]:
+    clean_user = normalize_appauth_callsign(username)
+    clean_pass = str(password or "").strip()
+    if not clean_user or clean_user == "N0CALL" or not clean_pass:
+        return {"ok": False, "reason": "missing_credentials", "token": ""}
+    if len(clean_pass) > 64:
+        return {"ok": False, "reason": "password_too_long", "token": ""}
+
+    client_id = get_or_create_appauth_client_id()
+    req_id = str(uuid.uuid4())
+    payload_bytes = json.dumps({
+        "username": clean_user,
+        "password": clean_pass,
+        "client-id": client_id,
+        "request-id": req_id,
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        APPAUTH_REQUEST_URL,
+        data=payload_bytes,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "ProxDMR/1.0",
+        },
+    )
+    ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(req, timeout=8.0, context=ctx) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(body) if body else {}
+            token = str(data.get("auth-token") or "").strip()
+            if data.get("status") is True and token:
+                return {"ok": True, "token": token, "callsign": clean_user}
+            return {"ok": False, "reason": "auth_rejected", "token": ""}
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            logger.warning("[ALLSTAR-APPAUTH] Rate limit 429 from api.allstarlink.org/v1/appauth/request")
+            return {"ok": False, "reason": "rate_limited", "token": ""}
+        logger.warning(f"[ALLSTAR-APPAUTH] HTTP {e.code} requesting OTU token for {clean_user}")
+        return {"ok": False, "reason": f"http_{e.code}", "token": ""}
+    except Exception as e:
+        logger.warning(f"[ALLSTAR-APPAUTH] Token request error for {clean_user}: {e}")
+        return {"ok": False, "reason": "network_error", "token": ""}
+
+
+async def request_appauth_token(username: str, password: str) -> Dict[str, Any]:
+    """Requests a one-time-use (OTU) ASL002 AppAuth token, strictly respecting 1 req/sec rate limit."""
+    global _APPAUTH_RATE_LOCK, _LAST_APPAUTH_REQ_MONO
+    if _APPAUTH_RATE_LOCK is None:
+        _APPAUTH_RATE_LOCK = asyncio.Lock()
+    async with _APPAUTH_RATE_LOCK:
+        gap = time.monotonic() - _LAST_APPAUTH_REQ_MONO
+        if _LAST_APPAUTH_REQ_MONO > 0 and gap < 1.15:
+            await asyncio.sleep(1.15 - gap)
+        _LAST_APPAUTH_REQ_MONO = time.monotonic()
+        return await asyncio.to_thread(_request_appauth_token_sync, username, password)
 
 # ----------------------------------------------------------------------------
 # G.711 u-law (PCMU) Codec with Table Acceleration (Zero External Dependencies)
@@ -146,10 +249,11 @@ IAX_CMD_AUTHREP = 9
 IAX_CMD_INVAL   = 10
 IAX_CMD_LAGRQ   = 11
 IAX_CMD_LAGRP   = 12
-IAX_CMD_REGREQ  = 13
-IAX_CMD_REGACK  = 15
-IAX_CMD_REGREJ  = 16
-IAX_CMD_POKE    = 30
+IAX_CMD_REGREQ    = 13
+IAX_CMD_REGACK    = 15
+IAX_CMD_REGREJ    = 16
+IAX_CMD_POKE      = 30
+IAX_CMD_CALLTOKEN = 40
 
 IAX_CTRL_HANGUP      = 1
 IAX_CTRL_RINGING     = 3
@@ -175,10 +279,16 @@ IAX_IE_CHALLENGE      = 15
 IAX_IE_MD5_RESULT     = 16
 IAX_IE_REFRESH        = 19
 IAX_IE_CAUSE          = 22
+IAX_IE_CAUSECODE      = 42
+IAX_IE_CALLTOKEN      = 54
 
 def _encode_ie_str(ie_type: int, s: str) -> bytes:
     data = s.encode("utf-8")
     return struct.pack("!BB", ie_type, len(data)) + data
+
+def _encode_ie_bytes(ie_type: int, data: bytes) -> bytes:
+    raw = bytes(data or b"")
+    return struct.pack("!BB", ie_type, len(raw)) + raw
 
 def _encode_ie_uint16(ie_type: int, val: int) -> bytes:
     return struct.pack("!BBH", ie_type, 2, val)
@@ -265,7 +375,7 @@ class AllStarProtocol(asyncio.DatagramProtocol):
 
 
 class AllStarClient:
-    """High-level AllStarLink / IAX2 client for ProxDMR."""
+    """High-level AllStarLink / IAX2 client for ProxDMR (supports both local ASL3 iaxrpt & direct ASL002 AppAuth)."""
 
     def __init__(self,
                  host: str = "127.0.0.1",
@@ -275,7 +385,8 @@ class AllStarClient:
                  password: str = "proxdmr_secret_iax",
                  callsign: str = "N0CALL",
                  context: str = "iaxrpt",
-                 asl_password: str = ""):
+                 asl_password: str = "",
+                 auth_mode: str = "node"):
         self.host = host
         self.port = port
         self.node = node
@@ -284,6 +395,9 @@ class AllStarClient:
         self.callsign = callsign
         self.context = context
         self.asl_password = asl_password
+        self.auth_mode: str = "appauth" if str(auth_mode or "").strip().lower() == "appauth" else "node"
+        self._appauth_otu_token: str = ""
+        self._appauth_callsign: str = ""
 
         # State
         self.state: str = "IDLE"  # IDLE, CONNECTING, ACTIVE, DISCONNECTED
@@ -340,16 +454,34 @@ class AllStarClient:
         self.on_state_change: Optional[Callable[[str], None]] = None
         self.on_rx_audio: Optional[Callable[[bytes, float], None]] = None
         self.on_carrier_change: Optional[Callable[[bool], None]] = None
+        self.last_reject_reason: str = ""
+        self.channel_answered_ts: float = 0.0
+        self.rx_packets_in_call: int = 0
+        self._new_base_ies: bytes = b""
+
+    def configure_appauth_call(self, host: str, port: int, target_node: str, token: str, callsign: str) -> None:
+        """Configures one-shot ASL002 AppAuth IAX2 parameters for direct node-less call into [allstar-public]."""
+        self.auth_mode = "appauth"
+        self.host = str(host).strip()
+        self.port = int(port or 4569)
+        self.node = str(target_node).strip()
+        self.username = "allstar-public"
+        self.password = "allstar"
+        self.context = "allstar-public"
+        self._appauth_otu_token = str(token).strip()
+        self._appauth_callsign = normalize_appauth_callsign(callsign) or "N0CALL"
+        self._remote_addr = (self.host, self.port)
 
     def _ts_ms(self) -> int:
         return int((time.time() - self.start_time) * 1000) & 0xFFFFFFFF
 
-    def _send_full(self, ftype: int, subclass: int, ies: bytes = b"", inc_oseq: bool = False, ts: Optional[int] = None):
+    def _send_full(self, ftype: int, subclass: int, ies: bytes = b"", inc_oseq: bool = False, ts: Optional[int] = None, retrans: bool = False):
         if not self._transport:
             return
         timestamp = ts if ts is not None else self._ts_ms()
-        pkt = _build_full_frame(self.my_call, self.dst_call, timestamp,
-                                self.oseq, self.iseq, ftype, subclass, ies)
+        dst_val = (0x8000 | (self.dst_call & 0x7FFF)) if retrans else (self.dst_call & 0x7FFF)
+        h0 = 0x8000 | (self.my_call & 0x7FFF)
+        pkt = struct.pack("!HHIBBBB", h0, dst_val, timestamp & 0xFFFFFFFF, self.oseq & 0xFF, self.iseq & 0xFF, ftype & 0xFF, subclass & 0xFF) + ies
         if inc_oseq:
             self.oseq = (self.oseq + 1) & 0xFF
         # Всегда указываем адрес явно — сокет unconnected, принимает пакеты с любого порта
@@ -367,9 +499,13 @@ class AllStarClient:
         self._set_state("CONNECTING")
         self.start_time = time.time()
         self._last_pong_ts = self.start_time
+        self.my_call = 100 + (int(time.time() * 1000) % 30000)
         self.oseq = 0
         self.iseq = 0
         self.dst_call = 0
+        self.last_reject_reason = ""
+        self.channel_answered_ts = 0.0
+        self.rx_packets_in_call = 0
         self._remote_addr = (self.host, self.port)
 
         loop = asyncio.get_running_loop()
@@ -388,27 +524,51 @@ class AllStarClient:
             self._set_state("IDLE")
             return
 
-        # Send initial NEW frame with retry loop
+        # Build initial NEW frame per mode:
+        # - ASL002 AppAuth ([allstar-public]): CALLED_NUMBER="s", CALLING_NUMBER=target_node, CALLING_NAME="TOKEN/CALLSIGN"
+        # - Local ASL3 container ([iaxrpt]): CALLED_NUMBER=own_node, CALLING_NUMBER="LOCAL_PROXDMR", CALLING_NAME="LOCAL_PROXDMR"
+        if self.auth_mode == "appauth":
+            otu_tok = self._appauth_otu_token
+            # Per ASL002 spec: immediately wipe stored OTU token upon initiating the IAX2 call
+            self._appauth_otu_token = ""
+            aa_cs = self._appauth_callsign or normalize_appauth_callsign(self.callsign) or "N0CALL"
+            called_num_ie = "s"
+            calling_num_ie = str(self.node)
+            calling_name_ie = f"{otu_tok}/{aa_cs}"
+        else:
+            called_num_ie = str(self.node)
+            calling_num_ie = "LOCAL_PROXDMR"
+            calling_name_ie = "LOCAL_PROXDMR"
+
         new_ies = (
-            _encode_ie_str(IAX_IE_CALLED_NUMBER, self.node) +
-            _encode_ie_str(IAX_IE_CALLING_NUMBER, self.callsign) +
-            _encode_ie_str(IAX_IE_CALLING_NAME, f"{self.callsign} ProxDMR") +
+            _encode_ie_str(IAX_IE_CALLED_NUMBER, called_num_ie) +
+            _encode_ie_str(IAX_IE_CALLING_NUMBER, calling_num_ie) +
+            _encode_ie_str(IAX_IE_CALLING_NAME, calling_name_ie) +
             _encode_ie_str(IAX_IE_CALLED_CONTEXT, self.context) +
             _encode_ie_str(IAX_IE_USERNAME, self.username) +
             _encode_ie_uint16(IAX_IE_VERSION, 2) +
             _encode_ie_uint32(IAX_IE_FORMAT, IAX_FORMAT_ULAW) +
             _encode_ie_uint32(IAX_IE_CAPABILITY, IAX_FORMAT_ULAW)
         )
-        logger.info(f"[ALLSTAR] Connecting to node {self.node} at {self.host}:{self.port}...")
+        self._new_base_ies = new_ies
+        logger.info(f"[ALLSTAR] Connecting to node {self.node} at {self.host}:{self.port} (mode={self.auth_mode})...")
 
         async def _handshake_loop():
             for attempt in range(6):
                 if self.state != "CONNECTING":
                     break
-                self._send_full(IAX_TYPE_IAX, IAX_CMD_NEW, new_ies, inc_oseq=True)
+                if attempt == 0:
+                    self._send_full(IAX_TYPE_IAX, IAX_CMD_NEW, self._new_base_ies, inc_oseq=True)
+                elif self.dst_call == 0:
+                    # RFC 5456: retransmitted NEW before peer responds MUST keep oseq=0, dst_call=0, retrans=True
+                    saved_oseq = self.oseq
+                    self.oseq = 0
+                    self._send_full(IAX_TYPE_IAX, IAX_CMD_NEW, self._new_base_ies, inc_oseq=False, retrans=True)
+                    self.oseq = saved_oseq
                 await asyncio.sleep(0.9)
             if self.state == "CONNECTING":
                 logger.warning(f"[ALLSTAR] Connection handshake timed out for node {self.node}")
+                self.last_reject_reason = "timeout"
                 self._cleanup()
                 self._set_state("IDLE")
 
@@ -479,15 +639,34 @@ class AllStarClient:
 
         if pkt["type"] == "MINI":
             if self.state == "ACTIVE" and len(pkt["payload"]) > 0:
+                self.rx_packets_in_call += 1
                 self._handle_audio_rx(pkt["payload"])
             return
 
-        # Full frame: update remote call and incoming sequence
-        self.dst_call = pkt["src_call"]
-        self.iseq = (pkt["oseq"] + 1) & 0xFF
+        if pkt["dst_call"] not in (0, self.my_call):
+            return
 
         ftype = pkt["ftype"]
         subclass = pkt["subclass"]
+
+        # RFC 5456 Call Token challenge: echo NEW with IAX_IE_CALLTOKEN (oseq=0, dst_call=0)
+        if ftype == IAX_TYPE_IAX and subclass == IAX_CMD_CALLTOKEN:
+            ctok = pkt["ies"].get(IAX_IE_CALLTOKEN, b"")
+            self.dst_call = 0
+            self.oseq = 0
+            self.iseq = 0
+            self._send_full(IAX_TYPE_IAX, IAX_CMD_NEW, self._new_base_ies + _encode_ie_bytes(IAX_IE_CALLTOKEN, ctok), inc_oseq=True)
+            return
+
+        if pkt["src_call"]:
+            self.dst_call = pkt["src_call"]
+
+        # RFC 5456 Section 7: IAX_CMD_ACK and IAX_CMD_INVAL do NOT increment incoming sequence number!
+        if not (ftype == IAX_TYPE_IAX and subclass in (IAX_CMD_ACK, IAX_CMD_INVAL)):
+            next_iseq = (pkt["oseq"] + 1) & 0xFF
+            diff = (next_iseq - self.iseq) & 0xFF
+            if 0 < diff < 128:
+                self.iseq = next_iseq
 
         if ftype == IAX_TYPE_IAX:
             if subclass == IAX_CMD_AUTHREQ:
@@ -510,13 +689,17 @@ class AllStarClient:
                 self._set_state("ACTIVE")
 
             elif subclass == IAX_CMD_REJECT:
-                cause = pkt["ies"].get(IAX_IE_CAUSE, b"Rejected").decode("utf-8", "ignore")
-                logger.warning(f"[ALLSTAR] Call rejected by node: {cause}")
+                cause = pkt["ies"].get(IAX_IE_CAUSE, b"").decode("utf-8", "ignore").strip()
+                self.last_reject_reason = f"iax_reject:{cause or 'rejected'}"
+                logger.warning(f"[ALLSTAR] Call rejected by node {self.node}: {cause or 'IAX_CMD_REJECT'}")
+                self._send_ack(pkt["ts"])
                 self._cleanup()
                 self._set_state("IDLE")
 
             elif subclass == IAX_CMD_HANGUP:
-                logger.info("[ALLSTAR] Node hung up.")
+                cause = pkt["ies"].get(IAX_IE_CAUSE, b"").decode("utf-8", "ignore").strip()
+                self.last_reject_reason = f"remote_hangup:{cause}" if cause else "remote_hangup"
+                logger.info(f"[ALLSTAR] Node {self.node} hung up ({cause or 'normal'}).")
                 self._send_ack(pkt["ts"])
                 self._cleanup()
                 self._set_state("IDLE")
@@ -562,6 +745,7 @@ class AllStarClient:
         elif ftype == IAX_TYPE_CONTROL:
             self._send_ack(pkt["ts"])
             if subclass == IAX_CTRL_ANSWER:
+                self.channel_answered_ts = time.monotonic()
                 logger.debug("[ALLSTAR] Channel answered.")
                 self._set_state("ACTIVE")
             elif subclass == IAX_CTRL_KEY_RADIO:
@@ -575,6 +759,7 @@ class AllStarClient:
                 if self.is_rx and (time.time() - self.last_voice_time) >= 0.25:
                     self._update_carrier(False)
             elif subclass == IAX_CTRL_HANGUP:
+                self.last_reject_reason = "remote_hangup"
                 self._remote_radio_keyed = False
                 self._update_carrier(False)
                 self._cleanup()
@@ -582,15 +767,14 @@ class AllStarClient:
 
         elif ftype == IAX_TYPE_VOICE:
             self._send_ack(pkt["ts"])
-            if len(pkt["ies"]) > 0:
-                pass
-            # Full voice payload
+            self.rx_packets_in_call += 1
             payload = data[12:]
             if len(payload) > 0:
                 self._handle_audio_rx(payload)
 
         elif ftype == IAX_TYPE_TEXT:
             self._send_ack(pkt["ts"])
+            self.rx_packets_in_call += 1
             payload = data[12:]
             try:
                 txt = payload.rstrip(b"\x00").decode("utf-8", errors="ignore").strip()
@@ -983,6 +1167,10 @@ class AllStarClientAdapter:
                             "location": info.get("location") or "",
                             "city": info.get("city") or "",
                             "country": info.get("country") or "",
+                            "frequency": info.get("frequency") or "",
+                            "ctcss": info.get("ctcss") or "",
+                            "lat": info.get("lat"),
+                            "lon": info.get("lon"),
                             "keyed": is_k,
                             "connecting": is_c,
                             "is_hub": (n_id in direct_set),
@@ -1101,7 +1289,8 @@ class AllStarClientAdapter:
                 target_node = self._active_asl_node or self._last_asl_node
                 rtt_val = rtt
                 jitter_val = jitter
-                if target_node:
+                is_appauth = self._is_appauth_mode()
+                if target_node and not is_appauth:
                     try:
                         from asl_container_manager import asl_container_mgr
                         loop = asyncio.get_running_loop()
@@ -1150,8 +1339,19 @@ class AllStarClientAdapter:
         except Exception as e:
             logger.warning(f"[ALLSTAR] Failed to initialize CTCSS Biquad filter: {e}")
 
+    def _is_appauth_mode(self) -> bool:
+        try:
+            rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
+            if rt and hasattr(rt, "config"):
+                return str(getattr(rt.config, "allstar_mode", "node") or "node").strip().lower() == "appauth"
+        except Exception:
+            pass
+        return bool(self.client and getattr(self.client, "auth_mode", "node") == "appauth")
+
     @property
     def is_connected(self) -> bool:
+        if getattr(self, "_appauth_parrot_active", False) or getattr(self, "_appauth_standby_ready", False):
+            return True
         return self.client.is_connected
 
     async def connect(self, force: bool = False, is_auto_retry: bool = False) -> bool:
@@ -1164,13 +1364,37 @@ class AllStarClientAdapter:
         elif self._is_manual_disconnect:
             return False
 
+        # Ensure auto_record is enabled for AllStarLink runtime if global auto-recording is active
+        rt = None
         try:
-            import os
+            rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
+            if rt and hasattr(rt, "config"):
+                rec_enabled = getattr(getattr(self.manager, "recorder", None), "auto_rx_enabled", True)
+                if rec_enabled and not getattr(rt.config, "auto_record", True):
+                    rt.config.auto_record = True
+        except Exception:
+            pass
+
+        # Node-less ASL002 AppAuth mode: NO Docker container is spawned; enter ready standby state until user dials a node
+        if self._is_appauth_mode():
+            self._appauth_standby_ready = True
+            from dmr.homebrew import BMState
+            from i18n_backend import tr as _tr
+            self.manager._on_client_status(
+                self.hotspot_id,
+                BMState.ONLINE,
+                _tr("status.asl_appauth_ready", user_id=self.user_id, fallback="AllStarLink AppAuth ready"),
+                user_id=self.user_id,
+            )
+            return True
+
+        try:
             from asl_container_manager import asl_container_mgr
             uid_str = str(self.user_id)
             node_str = str(self.client.node)
             callsign = getattr(self.client, "callsign", "N0CALL")
             password = getattr(self.client, "asl_password", "")
+            allow_inc = bool(getattr(rt.config, "allstar_allow_incoming", True)) if (rt and hasattr(rt, "config")) else True
             loop = asyncio.get_running_loop()
 
             info = await loop.run_in_executor(None, asl_container_mgr.get_instance_status, uid_str, node_str)
@@ -1178,11 +1402,13 @@ class AllStarClientAdapter:
             if not (is_auto_retry and info.get("running")):
                 info = await loop.run_in_executor(
                     None,
-                    asl_container_mgr.start_instance,
-                    uid_str,
-                    node_str,
-                    password,
-                    callsign,
+                    lambda: asl_container_mgr.start_instance(
+                        uid_str,
+                        node_str,
+                        password,
+                        callsign,
+                        allow_incoming=allow_inc,
+                    ),
                 )
             if info.get("running"):
                 c_name = info.get("container_name")
@@ -1193,33 +1419,307 @@ class AllStarClientAdapter:
                 else:
                     self.client.host = "127.0.0.1"
                     self.client.port = info.get("iax_port", 4569)
-                # Wait until Asterisk core is fully booted (prevents 'PBX requires Asterisk to be fully booted')
                 await loop.run_in_executor(None, asl_container_mgr.wait_until_ready, uid_str, node_str, 8.0)
         except Exception as e:
             logger.warning(f"[ALLSTAR] Container orchestration warning during connect: {e}")
 
-        # Ensure auto_record is enabled for AllStarLink runtime if global auto-recording is active
-        try:
-            rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
-            if rt and hasattr(rt, "config"):
-                rec_enabled = getattr(getattr(self.manager, "recorder", None), "auto_rx_enabled", True)
-                if rec_enabled and not getattr(rt.config, "auto_record", True):
-                    rt.config.auto_record = True
-        except Exception:
-            pass
-
         await self.client.connect()
         return True
+
+    async def disconnect_appauth_target(self, step_cb: Optional[Callable[[Dict[str, Any]], None]] = None, disc_node: str = "all") -> Dict[str, Any]:
+        """Cleanly disconnects active node-less AppAuth IAX2 call (or software Parrot 1999) and returns to AppAuth standby."""
+        had_call = bool(self.client.state in ("ACTIVE", "CONNECTING") or getattr(self, "_appauth_parrot_active", False))
+        self._appauth_parrot_active = False
+        self._suppress_auto_reconnect = True
+        try:
+            if step_cb and had_call:
+                step_cb({
+                    "proc": "disconnect",
+                    "state": "progress",
+                    "tone": "neutral",
+                    "code": "disc_init" if (disc_node and disc_node != "all") else "disc_all_init",
+                    "node": disc_node or "all",
+                    "show_status_banner": True,
+                    "show_card_effects": True,
+                })
+            await self.client.disconnect()
+            if step_cb and had_call:
+                step_cb({
+                    "proc": "disconnect",
+                    "state": "done",
+                    "tone": "positive",
+                    "code": "disc_ok" if (disc_node and disc_node != "all") else "disc_all_ok",
+                    "node": disc_node or "all",
+                    "show_status_banner": True,
+                    "show_card_effects": True,
+                })
+        finally:
+            self._suppress_auto_reconnect = False
+        return {"success": True, "had_links": had_call, "node": disc_node}
+
+    async def connect_appauth_target(
+        self,
+        target_node: str,
+        mode: str = "*3",
+        show_status_banner: bool = True,
+        show_card_effects: bool = True,
+        step_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
+        """Connects directly to a public AllStarLink node via ASL002 AppAuth one-time token (or software Parrot 1999)."""
+        from allstar_directory import allstar_dir_mgr
+        target_node = str(target_node or "").strip()
+        mode_label = "*3" if (target_node in ("1999", "9999") or mode in ("*3", "perm", "transceive")) else "*2"
+
+        # Local software Parrot Echo (1999 / 9999) in AppAuth mode — zero external calls or tokens needed!
+        if target_node in ("1999", "9999"):
+            self._appauth_parrot_active = True
+            self._appauth_standby_ready = True
+            info = allstar_dir_mgr.get_node_info("1999")
+            if step_cb:
+                step_cb({
+                    "proc": "connect",
+                    "state": "done",
+                    "tone": "positive",
+                    "code": "conn_ok",
+                    "node": "1999",
+                    "mode": "*3",
+                    "ip": "127.0.0.1",
+                    "show_status_banner": show_status_banner,
+                    "show_card_effects": show_card_effects,
+                })
+            return {
+                "success": True,
+                "node": "1999",
+                "mode": "*3",
+                "ip": "127.0.0.1",
+                "links": [{
+                    "node": "1999",
+                    "mode": "*3",
+                    "direction": "OUT",
+                    "flag": info.get("flag") or "🦜",
+                    "callsign": "PARROT",
+                    "name": "Parrot Echo",
+                    "clients": 1,
+                    "status": "established",
+                }],
+            }
+
+        rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
+        portal_callsign = str(getattr(rt.config, "callsign", "") if (rt and hasattr(rt, "config")) else self.client.callsign).strip()
+        portal_password = str(
+            (getattr(rt.config, "allstar_portal_password", "") or getattr(rt.config, "bm_password", ""))
+            if (rt and hasattr(rt, "config"))
+            else self.client.asl_password
+        ).strip()
+        self._appauth_standby_ready = True
+
+        # 1. Request ASL002 One-Time-Use token FIRST so invalid portal password fails immediately before touching remote nodes
+        if step_cb:
+            step_cb({
+                "proc": "connect",
+                "state": "progress",
+                "tone": "neutral",
+                "code": "conn_token",
+                "node": target_node,
+                "mode": mode_label,
+                "show_status_banner": show_status_banner,
+                "show_card_effects": show_card_effects,
+            })
+        tok_res = await request_appauth_token(portal_callsign, portal_password)
+        if not tok_res.get("ok") or not tok_res.get("token"):
+            fail_reason = tok_res.get("reason") or "appauth_denied"
+            logger.warning(f"[ALLSTAR-APPAUTH] Token denied for user={portal_callsign} -> #{target_node}: {fail_reason}")
+            err_txt = (
+                "✕ AppAuth: укажите позывной и пароль входа на сайт allstarlink.org в настройках хотспота"
+                if fail_reason == "missing_credentials"
+                else "✕ AppAuth: портал AllStarLink.org отклонил пароль (нужен пароль входа на сайт, а не пароль ноды!)"
+            )
+            if step_cb:
+                step_cb({
+                    "proc": "connect",
+                    "state": "failed",
+                    "tone": "negative",
+                    "code": "conn_rejected",
+                    "text": err_txt,
+                    "node": target_node,
+                    "mode": mode_label,
+                    "show_status_banner": show_status_banner,
+                    "show_card_effects": show_card_effects,
+                })
+            return {"success": False, "reason": fail_reason, "node": target_node, "mode": mode_label}
+
+        # 2. DNS lookup (<node>.nodes.allstarlink.org)
+        if step_cb:
+            step_cb({
+                "proc": "connect",
+                "state": "progress",
+                "tone": "neutral",
+                "code": "conn_dns",
+                "node": target_node,
+                "mode": mode_label,
+                "show_status_banner": show_status_banner,
+                "show_card_effects": show_card_effects,
+            })
+        dns_ok, ip, port = await asyncio.to_thread(allstar_dir_mgr._query_dns_txt, target_node)
+        if not dns_ok or not ip:
+            if step_cb:
+                step_cb({
+                    "proc": "connect",
+                    "state": "failed",
+                    "tone": "negative",
+                    "code": "conn_dns_fail",
+                    "node": target_node,
+                    "mode": mode_label,
+                    "show_status_banner": show_status_banner,
+                    "show_card_effects": show_card_effects,
+                })
+            return {"success": False, "reason": "dns_fail", "node": target_node, "mode": mode_label}
+
+        # 3. Direct IAX2 call to remote node's [allstar-public] context
+        if step_cb:
+            step_cb({
+                "proc": "connect",
+                "state": "progress",
+                "tone": "neutral",
+                "code": "conn_calling",
+                "node": target_node,
+                "mode": mode_label,
+                "ip": ip,
+                "show_status_banner": show_status_banner,
+                "show_card_effects": show_card_effects,
+            })
+        self._appauth_parrot_active = False
+        self._suppress_auto_reconnect = True
+        try:
+            self.client.configure_appauth_call(
+                host=ip,
+                port=port or 4569,
+                target_node=target_node,
+                token=tok_res["token"],
+                callsign=tok_res["callsign"],
+            )
+            await self.client.connect()
+
+            # Verify remote [allstar-public] dialplan validation:
+            # On failure (`hangit`), remote sends Answer() at ~0.6s with 0 media packets, Wait(1), then Hangup() at ~1.8-2.2s.
+            # On success (`connect`), remote stays in Ringing during Wait(1..3), streams early-media Playback/Rpt telemetry, or stays alive >1.6s past Answer().
+            t0 = time.monotonic()
+            accepted_at: Optional[float] = None
+            sent_verifying = False
+            while (time.monotonic() - t0) < 8.0:
+                await asyncio.sleep(0.10)
+                if self.client.state == "ACTIVE":
+                    now_m = time.monotonic()
+                    if accepted_at is None:
+                        accepted_at = now_m
+                        if not sent_verifying and step_cb:
+                            sent_verifying = True
+                            step_cb({
+                                "proc": "connect",
+                                "state": "progress",
+                                "tone": "neutral",
+                                "code": "conn_verifying",
+                                "node": target_node,
+                                "mode": mode_label,
+                                "ip": ip,
+                                "show_status_banner": show_status_banner,
+                                "show_card_effects": show_card_effects,
+                            })
+                    else:
+                        since_accept = now_m - accepted_at
+                        ans_ts = self.client.channel_answered_ts
+                        survived_hangit = (
+                            self.client.rx_packets_in_call >= 3
+                            or (ans_ts == 0.0 and since_accept >= 2.45)
+                            or (ans_ts > 0.0 and (now_m - ans_ts) >= 1.60)
+                        )
+                        if since_accept >= 2.35 and survived_hangit:
+                            info = allstar_dir_mgr.get_node_info(target_node) or {}
+                            link_item = {
+                                "node": target_node,
+                                "mode": mode_label,
+                                "direction": "OUT",
+                                "ip": ip,
+                                "flag": info.get("flag") or "🌐",
+                                "callsign": info.get("callsign") or "",
+                                "name": info.get("name") or "",
+                                "location": info.get("location") or "",
+                                "city": info.get("city") or "",
+                                "country": info.get("country") or "",
+                                "frequency": info.get("frequency") or "",
+                                "ctcss": info.get("ctcss") or "",
+                                "lat": info.get("lat"),
+                                "lon": info.get("lon"),
+                                "clients": 1,
+                                "status": "established",
+                            }
+                            if step_cb:
+                                step_cb({
+                                    "proc": "connect",
+                                    "state": "done",
+                                    "tone": "positive",
+                                    "code": "conn_ok",
+                                    "node": target_node,
+                                    "mode": mode_label,
+                                    "ip": ip,
+                                    "show_status_banner": show_status_banner,
+                                    "show_card_effects": show_card_effects,
+                                })
+                            return {
+                                "success": True,
+                                "node": target_node,
+                                "mode": mode_label,
+                                "ip": ip,
+                                "links": [link_item],
+                            }
+                elif self.client.state == "IDLE":
+                    break
+
+            rej_reason = str(getattr(self.client, "last_reject_reason", "") or "")
+            await self.client.disconnect()
+            is_iax_rej = rej_reason.startswith("iax_reject:")
+            was_rejected = is_iax_rej or (accepted_at is not None) or rej_reason.startswith("remote_hangup")
+            fail_code = "conn_rejected" if was_rejected else "conn_timeout"
+            fail_txt = ""
+            if is_iax_rej:
+                fail_txt = f"✕ Узел #{target_node} закрыт для AppAuth (на узле отключён публичный вход [allstar-public])"
+            elif accepted_at is not None or rej_reason.startswith("remote_hangup"):
+                fail_txt = f"✕ Узел #{target_node} сбросил вызов AppAuth (узел ещё не обновлён под ASL002 или включён allowlist)"
+            if step_cb:
+                step_payload = {
+                    "proc": "connect",
+                    "state": "failed",
+                    "tone": "negative",
+                    "code": fail_code,
+                    "node": target_node,
+                    "mode": mode_label,
+                    "ip": ip,
+                    "show_status_banner": show_status_banner,
+                    "show_card_effects": show_card_effects,
+                }
+                if fail_txt:
+                    step_payload["text"] = fail_txt
+                step_cb(step_payload)
+            return {
+                "success": False,
+                "reason": "rejected" if was_rejected else "timeout",
+                "node": target_node,
+                "mode": mode_label,
+            }
+        finally:
+            self._suppress_auto_reconnect = False
 
     async def disconnect(self, is_retry: bool = False, force_stop_container: bool = False):
         if not is_retry:
             self._is_manual_disconnect = True
+            self._appauth_parrot_active = False
+            self._appauth_standby_ready = False
             self._session_gen += 1
             if self._reconnect_task and not self._reconnect_task.done():
                 self._reconnect_task.cancel()
                 self._reconnect_task = None
         await self.client.disconnect()
-        if self._is_manual_disconnect:
+        if self._is_manual_disconnect and not self._is_appauth_mode():
             always_online = True
             try:
                 rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
@@ -1369,6 +1869,9 @@ class AllStarClientAdapter:
         rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
         links = (getattr(rt, "asl_links", None) or []) if rt else []
         tx_nodes = [str(lk.get("node", "")).strip() for lk in links if lk.get("mode") == "*3" and lk.get("node")]
+        if self._is_appauth_mode() and not tx_nodes and self._parrot_active_node != "1999":
+            logger.info("[ALLSTAR-APPAUTH] PTT suppressed while node is in *2 Monitor (RX-only) mode")
+            return
         target_node = tx_nodes[0] if tx_nodes else (getattr(rt, "connected_node", None) or (links[0].get("node") if links else None))
         if target_node:
             self._active_asl_node = str(target_node)
@@ -1512,6 +2015,30 @@ class AllStarClientAdapter:
             from dmr.homebrew import BMState
             from i18n_backend import tr as _tr
             uid = getattr(self, "user_id", None)
+            if self._is_appauth_mode():
+                if new_state == "ACTIVE":
+                    self.manager._on_client_status(self.hotspot_id, BMState.ONLINE, f"AllStarLink AppAuth (#{self.client.node})", user_id=self.user_id)
+                elif new_state == "CONNECTING":
+                    self.manager._on_client_status(self.hotspot_id, BMState.CONNECTING, _tr("status.asl_connecting", user_id=uid, fallback="Connecting to AllStarLink..."), user_id=self.user_id)
+                else:
+                    if not getattr(self, "_suppress_auto_reconnect", False):
+                        rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
+                        if rt:
+                            rt.connected_node = ""
+                            rt.is_asl_linked = False
+                            rt.asl_links = []
+                            rt.asl_online_count = 0
+                        if getattr(self, "_appauth_standby_ready", False) and not getattr(self, "_is_manual_disconnect", False):
+                            self.manager._on_client_status(
+                                self.hotspot_id,
+                                BMState.ONLINE,
+                                _tr("status.asl_appauth_ready", user_id=uid, fallback="AllStarLink (AppAuth)"),
+                                user_id=self.user_id,
+                            )
+                        else:
+                            self.manager._on_client_status(self.hotspot_id, BMState.DISCONNECTED, _tr("status.asl_disconnected", user_id=uid, fallback="Disconnected"), user_id=self.user_id)
+                return
+
             if new_state == "ACTIVE":
                 self.manager._on_client_status(self.hotspot_id, BMState.ONLINE, _tr("status.asl_iax2_active", user_id=uid, fallback="AllStarLink IAX2 active"), user_id=self.user_id)
             elif new_state == "CONNECTING":
@@ -1536,13 +2063,22 @@ class AllStarClientAdapter:
 
             while self.client.is_rx and self._active_asl_call_id == initial_call_id:
                 rt = self.manager.get_runtime(self.user_id, self.hotspot_id)
-                own_n = str(getattr(rt.config, "allstar_node", "1999") if rt else self.client.node).strip()
+                is_appauth = self._is_appauth_mode()
+                own_n = "" if is_appauth else str(getattr(rt.config, "allstar_node", "1999") if rt else self.client.node).strip()
                 if self.client and self.client.is_rx:
                     self.client.send_text(f"K? * {self.client.callsign} 0 0")
 
-                topo = await loop.run_in_executor(
-                    None, asl_container_mgr.get_hub_topology, str(self.user_id), own_n
-                )
+                if is_appauth:
+                    topo = {
+                        "links": list(getattr(rt, "asl_links", None) or []),
+                        "hub_nodes": list(getattr(rt, "asl_hub_nodes", None) or []),
+                        "hub_info": (getattr(rt, "asl_links", None) or [None])[0],
+                        "keyed_nodes": [],
+                    }
+                else:
+                    topo = await loop.run_in_executor(
+                        None, asl_container_mgr.get_hub_topology, str(self.user_id), own_n
+                    )
                 if not self.client.is_rx or self._active_asl_call_id != initial_call_id:
                     break
 

@@ -33,6 +33,7 @@ from tts_tempo_controller import (
     TtsTempoController,
     trim_wav_silence,
     time_stretch_wav_wsola,
+    normalize_tts_wav_loudness,
     get_wav_duration_sec,
 )
 
@@ -178,54 +179,38 @@ except Exception:
         c = _cap_normalize_lang_code(source_iso2)
         return (c or None), False
 
+RETIRED_GEMINI_ASR_SUBSTRINGS = (
+    "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-", "gemini-1.5-",
+    "gemini-3.1-flash-lite-preview", "gemini-3-pro-preview",
+)
+RETIRED_GEMINI_TTS_SUBSTRINGS = (
+    "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts",
+    "gemini-2.5-pro-preview-tts", "gemini-3.1-flash-live-preview",
+)
+
+
+def is_retired_gemini_asr_model(model_id: Optional[str]) -> bool:
+    m = (model_id or "").strip().lower()
+    if not m or m == "gemini-2.5-flash-lite":
+        return False
+    return any(dep in m for dep in RETIRED_GEMINI_ASR_SUBSTRINGS)
+
+
+def is_retired_gemini_tts_model(model_id: Optional[str]) -> bool:
+    m = (model_id or "").strip().lower()
+    if not m:
+        return False
+    return any(dep in m for dep in RETIRED_GEMINI_TTS_SUBSTRINGS)
+
+
 DEFAULT_MODELS_DATA: List[Dict[str, Any]] = [
     {
-        "id": "gemini-3.1-flash-lite",
-        "name": "Gemini 3.1 Flash-Lite — ⚡ Free Tier (Ultra-fast, for free keys)",
-        "description": "Best choice for free API keys: lowest latency, maximum availability, and stable audio recognition & translation.",
-        "badge": "Free Tier",
-        "category": "transcribe",
-        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Free Tier", "Ultra-Low Latency"]
-    },
-    {
-        "id": "gemini-3.5-flash",
-        "name": "Gemini 3.5 Flash — ⚡ Speech + Translation (Recommended)",
-        "description": "Optimal balance of speed and quality for real-time radio traffic. High accuracy with amateur radio terminology.",
+        "id": "gemini-3.5-flash-lite",
+        "name": "Gemini 3.5 Flash-Lite — 🚀 Ultra-fast (Recommended)",
+        "description": "Minimum response latency, ideal for busy radio traffic and saving quota.",
         "badge": "Recommended",
         "category": "transcribe",
-        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Low Latency"]
-    },
-    {
-        "id": "gemini-3.5-flash-lite",
-        "name": "Gemini 3.5 Flash-Lite — 🚀 Ultra-fast (Minimum Latency)",
-        "description": "Minimum response latency, ideal for busy radio traffic and saving quota.",
-        "badge": "Min Latency",
-        "category": "transcribe",
         "capabilities": ["Speech Recognition", "Simultaneous Translation", "Ultra-Low Latency"]
-    },
-    {
-        "id": "gemini-3.1-flash-lite-preview",
-        "name": "Gemini 3.1 Flash-Lite Preview — ⚡ Free Tier Preview",
-        "description": "Preview version of 3.1 Flash-Lite for speech recognition and translation.",
-        "badge": "Free Preview",
-        "category": "transcribe",
-        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Free Tier"]
-    },
-    {
-        "id": "gemini-3.6-flash",
-        "name": "Gemini 3.6 Flash — ✨ Next Generation (High Detail)",
-        "description": "Latest Flash architecture with improved recognition of noisy speech and difficult callsigns.",
-        "badge": "Next Gen",
-        "category": "transcribe",
-        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Noise Reduction"]
-    },
-    {
-        "id": "gemini-3.7-flash",
-        "name": "Gemini 3.7 Flash — ⚡ New Flash Version",
-        "description": "Next-generation hybrid Flash model with high speed and accuracy.",
-        "badge": "Flash 3.7",
-        "category": "transcribe",
-        "capabilities": ["Speech Recognition", "Simultaneous Translation"]
     },
     {
         "id": "gemini-3.8-flash",
@@ -234,6 +219,54 @@ DEFAULT_MODELS_DATA: List[Dict[str, Any]] = [
         "badge": "Flash 3.8",
         "category": "transcribe",
         "capabilities": ["Speech Recognition", "Simultaneous Translation"]
+    },
+    {
+        "id": "gemini-4-hydrogen",
+        "name": "Gemini 4 Hydrogen — ⚡ Gemini 4 Fast & Efficient",
+        "description": "Fast next-generation Gemini 4 multimodal model with strong audio recognition and translation.",
+        "badge": "Next Gen",
+        "category": "transcribe",
+        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Low Latency"]
+    },
+    {
+        "id": "gemini-3.5-transcribe",
+        "name": "Gemini 3.5 Transcribe — 🎙️ Speech Recognition (ASR)",
+        "description": "Specialized Google audio model for automatic speech recognition.",
+        "badge": "ASR",
+        "category": "transcribe",
+        "capabilities": ["Speech Recognition", "ASR"]
+    },
+    {
+        "id": "gemini-3.6-flash",
+        "name": "Gemini 3.6 Flash — ✨ Stable Flash (High Detail)",
+        "description": "Stable Flash architecture with improved recognition of noisy speech and difficult callsigns.",
+        "badge": "Next Gen",
+        "category": "transcribe",
+        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Noise Reduction"]
+    },
+    {
+        "id": "gemini-4-argon",
+        "name": "Gemini 4 Argon — 🧠 Gemini 4 Reasoning",
+        "description": "Efficient Gemini 4 frontier reasoning model for difficult radio context and translation.",
+        "badge": "Pro",
+        "category": "transcribe",
+        "capabilities": ["Speech Recognition", "High Translation Accuracy", "Deep Context"]
+    },
+    {
+        "id": "gemini-4-neon",
+        "name": "Gemini 4 Neon — 🧠 Gemini 4 Frontier",
+        "description": "Frontier Gemini 4 model balancing speed and deep multimodal understanding.",
+        "badge": "Pro",
+        "category": "transcribe",
+        "capabilities": ["Speech Recognition", "Highest Translation Quality", "Deep Context"]
+    },
+    {
+        "id": "gemini-4-carbon",
+        "name": "Gemini 4 Carbon — 🧠 Gemini 4 Flagship",
+        "description": "Strongest Gemini 4 reasoning model for maximum transcription and translation fidelity.",
+        "badge": "Pro",
+        "category": "transcribe",
+        "capabilities": ["Speech Recognition", "Highest Translation Quality", "Deep Context"]
     },
     {
         "id": "gemini-flash-latest",
@@ -252,28 +285,20 @@ DEFAULT_MODELS_DATA: List[Dict[str, Any]] = [
         "capabilities": ["Speech Recognition", "Simultaneous Translation", "Auto-Update"]
     },
     {
-        "id": "gemini-2.5-flash",
-        "name": "Gemini 2.5 Flash — ⚡ Stable Flash (Free/Paid)",
-        "description": "Reliable stable production model for transcription and translation.",
-        "badge": "Flash 2.5",
+        "id": "gemini-3.1-flash-lite",
+        "name": "Gemini 3.1 Flash-Lite — ⚡ Free Tier (Legacy until May 2027)",
+        "description": "Fast lightweight model (scheduled replacement: Gemini 3.5 Flash-Lite).",
+        "badge": "Free Tier",
         "category": "transcribe",
-        "capabilities": ["Speech Recognition", "Simultaneous Translation"]
+        "capabilities": ["Speech Recognition", "Simultaneous Translation", "Ultra-Low Latency"]
     },
     {
         "id": "gemini-2.5-flash-lite",
-        "name": "Gemini 2.5 Flash-Lite — ⚡ Stable Lite (Free/Paid)",
+        "name": "Gemini 2.5 Flash-Lite — ⚡ Stable Lite (Legacy)",
         "description": "Lightweight stable 2.5 model with low quota consumption.",
         "badge": "Lite 2.5",
         "category": "transcribe",
         "capabilities": ["Speech Recognition", "Simultaneous Translation"]
-    },
-    {
-        "id": "gemini-3.5-transcribe",
-        "name": "Gemini 3.5 Transcribe — 🎙️ Speech Recognition (ASR)",
-        "description": "Specialized Google audio model for automatic speech recognition.",
-        "badge": "ASR",
-        "category": "transcribe",
-        "capabilities": ["Speech Recognition", "ASR"]
     },
     {
         "id": "gemini-3.1-pro-preview",
@@ -282,14 +307,6 @@ DEFAULT_MODELS_DATA: List[Dict[str, Any]] = [
         "badge": "Pro",
         "category": "transcribe",
         "capabilities": ["Speech Recognition", "Highest Translation Quality", "Deep Context"]
-    },
-    {
-        "id": "gemini-2.5-pro",
-        "name": "Gemini 2.5 Pro — 🧠 Pro (High Quality)",
-        "description": "High-quality 2.5 flagship model for accurate contextual analysis.",
-        "badge": "Pro",
-        "category": "transcribe",
-        "capabilities": ["Speech Recognition", "High Translation Accuracy", "Deep Context"]
     },
     {
         "id": "gemini-pro-latest",
@@ -303,49 +320,25 @@ DEFAULT_MODELS_DATA: List[Dict[str, Any]] = [
 
 DEFAULT_TTS_MODELS_DATA: List[Dict[str, Any]] = [
     {
-        "id": "gemini-3.1-flash-tts-preview",
-        "name": "Gemini 3.1 Flash TTS Preview — ⚡ Latest (Recommended)",
-        "description": "Latest TTS: low latency, 30 voices, streaming support, multi-speaker.",
-        "badge": "Recommended",
-        "category": "tts",
-        "capabilities": ["Speech Synthesis", "30 Voices", "Low Latency", "Free Tier"]
-    },
-    {
         "id": "gemini-3.8-flash-lite-tts",
-        "name": "Gemini 3.8 Flash-Lite TTS — ⚡ Fast Synthesis (TTS)",
-        "description": "Lightweight Text-to-Speech generation model with ultra-low latency.",
-        "badge": "Fast TTS",
+        "name": "Gemini 3.8 Flash-Lite TTS — ⚡ Fast Synthesis (Recommended)",
+        "description": "Fast, cost-efficient Text-to-Speech model with ultra-low latency for live radio.",
+        "badge": "Recommended",
         "category": "tts",
         "capabilities": ["Speech Synthesis", "Low Latency", "Text-to-Speech"]
     },
     {
         "id": "gemini-3.8-flash-tts",
-        "name": "Gemini 3.8 Flash TTS — 🔊 Speech Synthesis (TTS)",
-        "description": "Full-format high-quality Text-to-Speech model.",
+        "name": "Gemini 3.8 Flash TTS — 🔊 High Quality Synthesis (TTS)",
+        "description": "Flagship studio-grade Text-to-Speech model.",
         "badge": "TTS",
         "category": "tts",
         "capabilities": ["Speech Synthesis", "High Quality", "Text-to-Speech"]
     },
     {
-        "id": "gemini-2.5-flash-preview-tts",
-        "name": "Gemini 2.5 Flash TTS Preview — 🚀 Fast (Free Tier)",
-        "description": "Fast and economical speech generation with minimal latency.",
-        "badge": "Fast",
-        "category": "tts",
-        "capabilities": ["Speech Synthesis", "Fast Response", "Free Tier"]
-    },
-    {
-        "id": "gemini-2.5-pro-preview-tts",
-        "name": "Gemini 2.5 Pro TTS Preview — 🧠 Studio Quality (Paid)",
-        "description": "Studio quality speech synthesis — for podcasts and audiobooks. Paid tier only.",
-        "badge": "Pro",
-        "category": "tts",
-        "capabilities": ["Speech Synthesis", "Studio Quality", "Paid Tier"]
-    },
-    {
-        "id": "gemini-3.1-flash-live-preview",
-        "name": "Gemini 3.1 Flash Live — 🎙️ Live Voice (Two-Way Audio)",
-        "description": "Interactive real-time voice model for Live API.",
+        "id": "gemini-3.8-live",
+        "name": "Gemini 3.8 Live — 🎙️ Live Voice (Two-Way Audio)",
+        "description": "Stable low-latency voice model for Gemini Live API.",
         "badge": "Live Voice",
         "category": "tts",
         "capabilities": ["Real-time Speech Generation", "Live API"]
@@ -1299,9 +1292,9 @@ class GeminiTranscriberService:
         self.gemini_use_first_key_only: bool = False
         self.gemini_use_first_key: bool = True
         self.gemini_use_other_keys: bool = True
-        self.transcriber_engine: str = "gemini"
-        self.model: str = "gemini-3.1-flash-lite"
-        self.translation_engine: str = "gemini"
+        self.transcriber_engine: str = "groq"
+        self.model: str = ""
+        self.translation_engine: str = "groq"
         self.semantic_optimization: bool = False
         self.groq_api_key: str = ""
         self.groq_api_keys: List[str] = []
@@ -1310,14 +1303,15 @@ class GeminiTranscriberService:
         self.groq_use_first_key: bool = True
         self.groq_use_other_keys: bool = True
         self._key_lock = threading.Lock()
-        self._key_cooldowns: Dict[str, float] = {}
+        # (key, scope) -> monotonic expiry ts; scope="*" means global hard invalid ban (401/403)
+        self._key_cooldowns: Dict[Tuple[str, str], float] = {}
         self.source_lang: str = "auto"
         self.target_lang: str = "ru"
 
         # TTS configuration
         self.tts_enabled: bool = False
-        self.tts_engine: str = "gemini"
-        self.tts_model: str = "gemini-3.1-flash-tts-preview"
+        self.tts_engine: str = "piper"
+        self.tts_model: str = ""
         self.tts_voice: str = "auto"
         self.tts_speed: float = 1.0
         self.tts_auto_speed: bool = False
@@ -1353,8 +1347,8 @@ class GeminiTranscriberService:
         source_lang: str = "auto",
         api_keys: Optional[List[str]] = None,
         tts_enabled: bool = False,
-        tts_engine: str = "gemini",
-        tts_model: str = "gemini-3.1-flash-tts-preview",
+        tts_engine: str = "piper",
+        tts_model: str = "",
         tts_voice: str = "auto",
         tts_speed: float = 1.0,
         tts_auto_speed: bool = False,
@@ -1378,7 +1372,16 @@ class GeminiTranscriberService:
         groq_use_first_key: Optional[bool] = None,
         groq_use_other_keys: Optional[bool] = None
     ):
-        self.api_keys = [k.strip() for k in (api_keys or []) if k and k.strip()]
+        prev_pool_sig = (
+            tuple(self.api_keys),
+            tuple(self.groq_api_keys),
+            self.gemini_use_first_key,
+            self.gemini_use_other_keys,
+            self.groq_use_first_key,
+            self.groq_use_other_keys,
+        )
+
+        self.api_keys = list(dict.fromkeys(k.strip() for k in (api_keys or []) if k and k.strip()))
         if not self.api_keys and api_key and api_key.strip():
             self.api_keys = [api_key.strip()]
         self.api_key = self.api_keys[0] if self.api_keys else (api_key or "").strip()
@@ -1392,7 +1395,7 @@ class GeminiTranscriberService:
                 self.gemini_use_first_key = True
         self.gemini_use_first_key_only = bool(self.gemini_use_first_key and not self.gemini_use_other_keys)
 
-        self.groq_api_keys = [k.strip() for k in (groq_api_keys or []) if k and k.strip()]
+        self.groq_api_keys = list(dict.fromkeys(k.strip() for k in (groq_api_keys or []) if k and k.strip()))
         if not self.groq_api_keys and groq_api_key and groq_api_key.strip():
             self.groq_api_keys = [groq_api_key.strip()]
         self.groq_api_key = self.groq_api_keys[0] if self.groq_api_keys else (groq_api_key or "").strip()
@@ -1406,8 +1409,17 @@ class GeminiTranscriberService:
                 self.groq_use_first_key = True
         self.groq_use_first_key_only = bool(self.groq_use_first_key and not self.groq_use_other_keys)
 
-        with self._key_lock:
-            self._key_cooldowns.clear()
+        new_pool_sig = (
+            tuple(self.api_keys),
+            tuple(self.groq_api_keys),
+            self.gemini_use_first_key,
+            self.gemini_use_other_keys,
+            self.groq_use_first_key,
+            self.groq_use_other_keys,
+        )
+        if new_pool_sig != prev_pool_sig:
+            with self._key_lock:
+                self._key_cooldowns.clear()
 
         self.transcriber_engine = (transcriber_engine or "groq").lower().strip()
         if self.transcriber_engine not in ("groq", "gemini", "rumble"):
@@ -1424,9 +1436,9 @@ class GeminiTranscriberService:
         else:
             self.enabled = bool(enabled and len(self.get_all_keys()) > 0)
 
-        m = model.strip() if model and model.strip() else "gemini-3.1-flash-lite"
-        if any(dep in m.lower() for dep in ["gemini-2.5-", "gemini-2.0-", "gemini-1.5-"]):
-            m = "gemini-3.1-flash-lite"
+        m = model.strip() if model and model.strip() else ""
+        if is_retired_gemini_asr_model(m):
+            m = ""
         self.model = m
         self.source_lang = (source_lang or "auto").strip().lower()
         self.target_lang = target_lang.strip() if target_lang and target_lang.strip() else "ru"
@@ -1434,10 +1446,14 @@ class GeminiTranscriberService:
         self.tts_engine = (tts_engine or "piper").lower().strip()
         if self.tts_engine not in ("gemini", "groq", "piper", "browser", "silero", "supertonic"):
             self.tts_engine = "piper"
-        default_model = "canopylabs/orpheus-v1-english" if self.tts_engine == "groq" else "gemini-3.1-flash-tts-preview"
-        self.tts_model = tts_model or default_model
-        if self.tts_engine != "groq" and "orpheus" in self.tts_model.lower():
-            self.tts_model = "gemini-3.1-flash-tts-preview"
+        raw_tts_model = (tts_model or "").strip()
+        if self.tts_engine == "groq":
+            self.tts_model = raw_tts_model if (raw_tts_model and "orpheus" in raw_tts_model.lower()) else "canopylabs/orpheus-v1-english"
+        else:
+            if not raw_tts_model or "orpheus" in raw_tts_model.lower() or is_retired_gemini_tts_model(raw_tts_model):
+                self.tts_model = ""
+            else:
+                self.tts_model = raw_tts_model
         self.tts_voice = tts_voice or "auto"
         self.tts_speed = float(tts_speed or 1.0)
         self.tts_auto_speed = bool(tts_auto_speed)
@@ -1522,88 +1538,143 @@ class GeminiTranscriberService:
             self.groq_api_keys, self.groq_api_key, self.groq_use_first_key, self.groq_use_other_keys
         )
 
-    def _mark_key_cooldown(self, key: str, seconds: float, reason: str = ""):
+    def _mark_key_cooldown(self, key: str, seconds: float, reason: str = "", scope: str = "default"):
         if not key or seconds <= 0:
             return
+        # 401/403 (seconds >= 1800) disables key globally across all operations;
+        # 429/5xx cooldowns are scoped per operation (asr / translate / tts / semantic)
+        eff_scope = "*" if seconds >= 1800.0 else (scope or "default")
+        entry = (key, eff_scope)
         until = time.monotonic() + seconds
         with self._key_lock:
-            prev = self._key_cooldowns.get(key, 0.0)
+            prev = self._key_cooldowns.get(entry, 0.0)
             if until > prev:
-                self._key_cooldowns[key] = until
+                self._key_cooldowns[entry] = until
         masked = f"...{key[-6:]}" if len(key) > 6 else "***"
-        logger.warning(f"[TRANSCRIBER] Key {masked} placed on cooldown for {int(seconds)}s ({reason})")
+        logger.warning(f"[TRANSCRIBER] Key {masked} [{eff_scope}] placed on cooldown for {int(seconds)}s ({reason})")
 
-    def _clear_key_cooldown(self, key: str):
+    def _clear_key_cooldown(self, key: str, scope: str = "default"):
         if not key:
             return
+        eff_scope = scope or "default"
         with self._key_lock:
-            self._key_cooldowns.pop(key, None)
+            self._key_cooldowns.pop((key, eff_scope), None)
+            self._key_cooldowns.pop((key, "*"), None)
 
-    def _pick_next_from_pool(self, keys: List[str], is_groq: bool, exclude: Optional[set] = None) -> str:
+    def _format_key_slot_label(self, key: str, is_groq: bool) -> str:
+        full_list = self.groq_api_keys if is_groq else self.api_keys
+        total = len(full_list)
+        try:
+            pos = full_list.index(key) + 1
+        except ValueError:
+            pos = 1
+            total = max(1, total)
+        masked = f"...{key[-6:]}" if len(key) > 6 else "***"
+        return f"#{pos}/{total} ({masked})"
+
+    def _pick_next_from_pool(
+        self,
+        keys: List[str],
+        is_groq: bool,
+        exclude: Optional[set] = None,
+        scope: str = "default",
+    ) -> str:
         if not keys:
             return ""
+        eff_scope = scope or "default"
+        prov = "GROQ" if is_groq else "GEMINI"
         if len(keys) == 1:
-            return keys[0]
+            only_key = keys[0]
+            logger.info(f"[TRANSCRIBER] [KEY-RR] {prov} [{eff_scope}] -> {self._format_key_slot_label(only_key, is_groq)}")
+            return only_key
+
         now_m = time.monotonic()
         excl = exclude or set()
+        selected_key = ""
+        fallback_rem = 0
         with self._key_lock:
             # Очистка истёкших карантинов
-            expired = [k for k, ts in self._key_cooldowns.items() if ts <= now_m]
-            for k in expired:
-                self._key_cooldowns.pop(k, None)
+            expired = [ek for ek, ts in self._key_cooldowns.items() if ts <= now_m]
+            for ek in expired:
+                self._key_cooldowns.pop(ek, None)
 
             n = len(keys)
             start_idx = (self._groq_key_index if is_groq else self._key_index) % n
 
-            # 1-й проход: ищем здоровый ключ не в карантине и не в exclude текущего запроса
+            # 1-й проход: строгий круговой перебор — берём следующий здоровый ключ от start_idx
             for offset in range(n):
                 idx = (start_idx + offset) % n
                 cand = keys[idx]
                 if cand in excl:
                     continue
-                if cand not in self._key_cooldowns:
+                if (cand, "*") not in self._key_cooldowns and (cand, eff_scope) not in self._key_cooldowns:
                     next_idx = (idx + 1) % n
                     if is_groq:
                         self._groq_key_index = next_idx
                     else:
                         self._key_index = next_idx
-                    return cand
+                    selected_key = cand
+                    break
 
-            # 2-й проход (все неисключённые ключи на карантине): берём неисключённый с минимальным остатком карантина
-            non_excluded = [k for k in keys if k not in excl]
-            pool_for_fallback = non_excluded if non_excluded else keys
-            best_key = min(pool_for_fallback, key=lambda k: self._key_cooldowns.get(k, 0.0))
-            best_pos = keys.index(best_key)
-            if is_groq:
-                self._groq_key_index = (best_pos + 1) % n
-            else:
-                self._key_index = (best_pos + 1) % n
-            return best_key
+            if not selected_key:
+                # 2-й проход (все неисключённые ключи на карантине):
+                # порядок строго от start_idx по кругу; избегаем жёстко забаненных (401/403), если есть мягкие (429/5xx);
+                # при близких таймерах (корзина 2с) сохраняется строгий Round-Robin без залипания на одном ключе.
+                ordered = [keys[(start_idx + off) % n] for off in range(n) if keys[(start_idx + off) % n] not in excl]
+                if not ordered:
+                    ordered = [keys[(start_idx + off) % n] for off in range(n)]
+                soft_only = [k for k in ordered if (k, "*") not in self._key_cooldowns]
+                pool_fb = soft_only if soft_only else ordered
 
-    def _get_next_key(self, exclude: Optional[set] = None) -> str:
-        return self._pick_next_from_pool(self.get_all_keys(), is_groq=False, exclude=exclude)
+                def _cd_ts(k: str) -> float:
+                    return max(
+                        self._key_cooldowns.get((k, "*"), 0.0),
+                        self._key_cooldowns.get((k, eff_scope), 0.0),
+                    )
 
-    def _get_next_groq_key(self, exclude: Optional[set] = None) -> str:
-        return self._pick_next_from_pool(self.get_all_groq_keys(), is_groq=True, exclude=exclude)
+                selected_key = min(pool_fb, key=lambda k: int(_cd_ts(k) // 2.0))
+                fallback_rem = max(0, int(round(_cd_ts(selected_key) - now_m)))
+                best_pos = keys.index(selected_key)
+                if is_groq:
+                    self._groq_key_index = (best_pos + 1) % n
+                else:
+                    self._key_index = (best_pos + 1) % n
+
+        label = self._format_key_slot_label(selected_key, is_groq)
+        if fallback_rem > 0:
+            logger.info(f"[TRANSCRIBER] [KEY-RR] {prov} [{eff_scope}] -> {label} [cooldown-fb, rem={fallback_rem}s]")
+        else:
+            logger.info(f"[TRANSCRIBER] [KEY-RR] {prov} [{eff_scope}] -> {label}")
+        return selected_key
+
+    def _get_next_key(self, exclude: Optional[set] = None, scope: str = "default") -> str:
+        return self._pick_next_from_pool(self.get_all_keys(), is_groq=False, exclude=exclude, scope=scope)
+
+    def _get_next_groq_key(self, exclude: Optional[set] = None, scope: str = "default") -> str:
+        return self._pick_next_from_pool(self.get_all_groq_keys(), is_groq=True, exclude=exclude, scope=scope)
 
     def _classify_key_error(self, err: Optional[str]) -> Tuple[bool, float]:
         if not err:
             return False, 0.0
         low = str(err).lower()
-        # 1) Невалидный / заблокированный / отозванный ключ -> долгий карантин 30 мин + переключить ключ
+        # 1) Невалидный / заблокированный / отозванный ключ -> глобальный карантин 30 мин + переключить ключ
         if any(t in low for t in (
             "http 401", "http 403", "api_key_invalid", "api key not valid",
             "invalid_api_key", "invalid api key", "permission_denied", "permission denied",
             "key expired", "suspended"
         )):
             return True, 1800.0
-        # 2) Суточный лимит (RPD / Per Day Quota) -> карантин 10 мин + переключить ключ
+        # 2) Суточный лимит (RPD / Per Day Quota) -> карантин 10 мин (по scope) + переключить ключ
         if any(t in low for t in ("429", "quota", "resource_exhausted", "rate_limit", "rate limit", "too many requests")):
             if any(d in low for d in ("perday", "per_day", "per day", "daily", "rpd", "requests per day", "tokens per day")):
                 return True, 600.0
             return True, 60.0
-        # 3) Временный сбой шлюза/сервера/сети -> короткий карантин 10с + попробовать следующий ключ
-        if any(t in low for t in ("http 500", "http 502", "http 503", "http 504", "unavailable", "overloaded", "таймаут", "timeout")):
+        # 3) Временный сбой шлюза/сервера/сети -> короткий карантин 10с (по scope) + попробовать следующий ключ
+        if any(t in low for t in (
+            "http 500", "http 502", "http 503", "http 504",
+            "unavailable", "overloaded", "таймаут", "timeout", "timed out",
+            "connection reset", "urlopen error", "remote end closed"
+        )):
             return True, 10.0
         return False, 0.0
 
@@ -1788,6 +1859,37 @@ class GeminiTranscriberService:
             return None, f"Groq: {e}"
 
 
+    def _require_gemini_model(self) -> Tuple[Optional[str], Optional[str]]:
+        """Validates that a non-retired Gemini ASR/translation model is explicitly chosen."""
+        model_name = (self.model or "").strip()
+        if model_name.startswith("models/"):
+            model_name = model_name[len("models/"):]
+        if not model_name or is_retired_gemini_asr_model(model_name):
+            return None, _tr(
+                "transcriber.gemini_model_required",
+                fallback=(
+                    "Gemini model is not selected. Open Transcriber Settings, refresh the model list, and choose a model. "
+                    "Recommended: gemini-3.5-flash-lite (fast & economical), gemini-3.8-flash or gemini-4-hydrogen (higher accuracy), "
+                    "or gemini-3.5-transcribe (dedicated ASR)."
+                ),
+            )
+        return model_name, None
+
+    def _require_gemini_tts_model(self, model: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+        """Validates that a non-retired Gemini TTS model is explicitly chosen."""
+        tts_model = ((model if model is not None else self.tts_model) or "").strip()
+        if tts_model.startswith("models/"):
+            tts_model = tts_model[len("models/"):]
+        if not tts_model or "orpheus" in tts_model.lower() or is_retired_gemini_tts_model(tts_model):
+            return None, _tr(
+                "transcriber.gemini_tts_model_required",
+                fallback=(
+                    "Gemini TTS model is not selected. Open Speech Synthesis Settings, refresh the model list, and choose a model. "
+                    "Recommended: gemini-3.8-flash-lite-tts (fast & economical) or gemini-3.8-flash-tts (maximum quality)."
+                ),
+            )
+        return tts_model, None
+
     def _post_groq_json_prompt(
         self,
         sys_prompt: str,
@@ -1796,7 +1898,7 @@ class GeminiTranscriberService:
         max_tokens: int = 350
     ) -> Tuple[Optional[str], Optional[str]]:
         import urllib.request, urllib.error, json
-        candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
+        candidate_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]
         last_err = None
         for cand_model in candidate_models:
             payload = {
@@ -1879,29 +1981,30 @@ class GeminiTranscriberService:
         self,
         sys_prompt: str,
         user_prompt: str,
-        max_tokens: int = 350
+        max_tokens: int = 350,
+        scope: str = "semantic"
     ) -> Tuple[Optional[str], Optional[str]]:
         keys = self.get_all_groq_keys()
         if not keys:
             if self.groq_api_keys and not self.groq_use_first_key and self.groq_use_other_keys and len(self.groq_api_keys) < 2:
                 return None, _tr("transcriber.no_extra_groq_keys", fallback="No additional Groq keys (#2+) in list: add free keys or enable key #1")
             return None, _tr("transcriber.no_groq_key", fallback="Groq API key is not configured")
-        attempts = 1 if len(keys) == 1 else min(len(keys), 12)
+        attempts = 1 if len(keys) == 1 else min(len(keys), 50)
         last_err = None
         tried_keys: set = set()
         for _ in range(attempts):
-            key = self._get_next_groq_key(exclude=tried_keys)
+            key = self._get_next_groq_key(exclude=tried_keys, scope=scope)
             if not key:
                 break
             tried_keys.add(key)
             res, err = self._post_groq_json_prompt(sys_prompt, user_prompt, key, max_tokens=max_tokens)
             if not err and res:
-                self._clear_key_cooldown(key)
+                self._clear_key_cooldown(key, scope=scope)
                 return res, None
             last_err = err
             should_switch, cd_sec = self._classify_key_error(err)
             if cd_sec > 0 and len(keys) > 1:
-                self._mark_key_cooldown(key, cd_sec, str(err)[:80])
+                self._mark_key_cooldown(key, cd_sec, str(err)[:80], scope=scope)
             if should_switch and len(keys) > 1:
                 logger.warning(f"[TRANSCRIBER] Groq Chat key ...{key[-6:] if len(key)>6 else key} error ({err}). Switching key...")
                 continue
@@ -2256,9 +2359,9 @@ class GeminiTranscriberService:
         if provider == "groq":
             raw_res, err = self._post_groq_json_prompt_with_retry(sys_prompt, user_prompt, max_tokens=350)
         else:
-            model_name = self.model
-            if model_name.startswith("models/"):
-                model_name = model_name[len("models/"):]
+            model_name, m_err = self._require_gemini_model()
+            if m_err or not model_name:
+                return None, m_err
             endpoint = f"models/{model_name}:generateContent"
             payload = {
                 "contents": [{"parts": [{"text": user_prompt}]}],
@@ -2268,7 +2371,7 @@ class GeminiTranscriberService:
                     "response_mime_type": "application/json"
                 }
             }
-            res_json, err = self._http_post_json_with_retry(endpoint, payload)
+            res_json, err = self._http_post_json_with_retry(endpoint, payload, scope="semantic")
             if res_json and not err:
                 parsed = self._extract_result(res_json)
                 if parsed and isinstance(parsed.get("text"), str):
@@ -2341,22 +2444,22 @@ class GeminiTranscriberService:
             if self.groq_api_keys and not self.groq_use_first_key and self.groq_use_other_keys and len(self.groq_api_keys) < 2:
                 return None, _tr("transcriber.no_extra_groq_keys", fallback="No additional Groq keys (#2+) in list: add free keys or enable key #1")
             return None, _tr("transcriber.no_groq_key", fallback="Groq API key is not configured")
-        attempts = 1 if len(keys) == 1 else min(len(keys), 12)
+        attempts = 1 if len(keys) == 1 else min(len(keys), 50)
         last_err = None
         tried_keys: set = set()
         for _ in range(attempts):
-            key = self._get_next_groq_key(exclude=tried_keys)
+            key = self._get_next_groq_key(exclude=tried_keys, scope="asr")
             if not key:
                 break
             tried_keys.add(key)
             res, err = self._post_multipart_groq_asr(wav_bytes, key, forced_lang_iso2=forced_lang_iso2)
             if not err and res:
-                self._clear_key_cooldown(key)
+                self._clear_key_cooldown(key, scope="asr")
                 return res, None
             last_err = err
             should_switch, cd_sec = self._classify_key_error(err)
             if cd_sec > 0 and len(keys) > 1:
-                self._mark_key_cooldown(key, cd_sec, str(err)[:80])
+                self._mark_key_cooldown(key, cd_sec, str(err)[:80], scope="asr")
             if should_switch and len(keys) > 1:
                 logger.warning(f"[TRANSCRIBER] Groq ASR key ...{key[-6:] if len(key)>6 else key} error ({err}). Switching key...")
                 continue
@@ -2376,22 +2479,22 @@ class GeminiTranscriberService:
             if self.groq_api_keys and not self.groq_use_first_key and self.groq_use_other_keys and len(self.groq_api_keys) < 2:
                 return None, _tr("transcriber.no_extra_groq_keys", fallback="No additional Groq keys (#2+) in list: add free keys or enable key #1")
             return None, _tr("transcriber.no_groq_key", fallback="Groq API key is not configured")
-        attempts = 1 if len(keys) == 1 else min(len(keys), 12)
+        attempts = 1 if len(keys) == 1 else min(len(keys), 50)
         last_err = None
         tried_keys: set = set()
         for _ in range(attempts):
-            key = self._get_next_groq_key(exclude=tried_keys)
+            key = self._get_next_groq_key(exclude=tried_keys, scope="translate")
             if not key:
                 break
             tried_keys.add(key)
             res, err = self._post_groq_translate(text, source_lang, target_lang, key, context_block=context_block)
             if not err and res:
-                self._clear_key_cooldown(key)
+                self._clear_key_cooldown(key, scope="translate")
                 return res, None
             last_err = err
             should_switch, cd_sec = self._classify_key_error(err)
             if cd_sec > 0 and len(keys) > 1:
-                self._mark_key_cooldown(key, cd_sec, str(err)[:80])
+                self._mark_key_cooldown(key, cd_sec, str(err)[:80], scope="translate")
             if should_switch and len(keys) > 1:
                 logger.warning(f"[TRANSCRIBER] Groq Translate key ...{key[-6:] if len(key)>6 else key} error ({err}). Switching key...")
                 continue
@@ -2400,30 +2503,30 @@ class GeminiTranscriberService:
         return None, last_err
 
     def _http_post_json_with_retry(
-        self, endpoint: str, payload: Dict[str, Any]
+        self, endpoint: str, payload: Dict[str, Any], scope: str = "default"
     ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
         keys = self.get_all_keys()
         if not keys:
             if self.api_keys and not self.gemini_use_first_key and self.gemini_use_other_keys and len(self.api_keys) < 2:
                 return None, _tr("transcriber.no_extra_gemini_keys", fallback="No additional Gemini keys (#2+) in list: add free keys or enable key #1")
             return None, _tr("transcriber.no_gemini_key", fallback="Gemini API key is not configured")
-        attempts = 1 if len(keys) == 1 else min(len(keys), 12)
+        attempts = 1 if len(keys) == 1 else min(len(keys), 50)
         last_err = None
         tried_keys: set = set()
         for _ in range(attempts):
-            key = self._get_next_key(exclude=tried_keys)
+            key = self._get_next_key(exclude=tried_keys, scope=scope)
             if not key:
                 break
             tried_keys.add(key)
             url = f"https://generativelanguage.googleapis.com/v1beta/{endpoint}?key={key}"
             result_json, err = self._http_post_json(url, payload)
             if not err and result_json:
-                self._clear_key_cooldown(key)
+                self._clear_key_cooldown(key, scope=scope)
                 return result_json, None
             last_err = err
             should_switch, cd_sec = self._classify_key_error(err)
             if cd_sec > 0 and len(keys) > 1:
-                self._mark_key_cooldown(key, cd_sec, str(err)[:80])
+                self._mark_key_cooldown(key, cd_sec, str(err)[:80], scope=scope)
             if should_switch and len(keys) > 1:
                 logger.warning(f"[TRANSCRIBER] Gemini key ...{key[-6:] if len(key)>6 else key} error ({err}). Switching key...")
                 continue
@@ -2449,7 +2552,49 @@ class GeminiTranscriberService:
         piper_use_stress: Optional[bool] = None
     ) -> Tuple[Optional[bytes], Optional[str]]:
         """
-        Synthesizes text to speech using Piper, Silero, Supertonic 3, Groq or Gemini TTS model.
+        Synthesizes text to speech using Piper, Silero, Supertonic 3, Groq or Gemini TTS model,
+        and normalizes active speech RMS loudness uniformly across all engines.
+        Returns (wav_bytes, error_message).
+        """
+        wav_bytes, err = await self._synthesize_speech_raw(
+            text=text,
+            model=model,
+            voice=voice,
+            api_key=api_key,
+            gender=gender,
+            pitch=pitch,
+            target_lang=target_lang,
+            engine=engine,
+            speed=speed,
+            callsign=callsign,
+            announce_callsign=announce_callsign,
+            style=style,
+            raw_phrase=raw_phrase,
+            piper_use_stress=piper_use_stress,
+        )
+        if wav_bytes:
+            wav_bytes = await asyncio.to_thread(normalize_tts_wav_loudness, wav_bytes)
+        return wav_bytes, err
+
+    async def _synthesize_speech_raw(
+        self,
+        text: str,
+        model: Optional[str] = None,
+        voice: Optional[str] = None,
+        api_key: Optional[str] = None,
+        gender: str = "male",
+        pitch: str = "medium",
+        target_lang: Optional[str] = None,
+        engine: Optional[str] = None,
+        speed: Optional[float] = None,
+        callsign: str = "",
+        announce_callsign: bool = False,
+        style: Optional[str] = None,
+        raw_phrase: bool = False,
+        piper_use_stress: Optional[bool] = None
+    ) -> Tuple[Optional[bytes], Optional[str]]:
+        """
+        Internal raw TTS synthesis dispatcher before loudness normalization.
         Returns (wav_bytes, error_message).
         """
         effective_lang = (target_lang or self.target_lang or "ru").lower().strip()
@@ -2704,11 +2849,11 @@ class GeminiTranscriberService:
                 body["speed"] = max(0.5, min(2.0, float(speed)))
 
             data_bytes = json.dumps(body).encode("utf-8")
-            attempts = 1 if (api_key or len(groq_keys) <= 1) else min(len(groq_keys), 12)
+            attempts = 1 if (api_key or len(groq_keys) <= 1) else min(len(groq_keys), 50)
             last_err = None
             tried_groq_keys: set = set()
             for _ in range(attempts):
-                groq_key = groq_keys[0] if api_key else self._get_next_groq_key(exclude=tried_groq_keys)
+                groq_key = groq_keys[0] if api_key else self._get_next_groq_key(exclude=tried_groq_keys, scope="tts")
                 if not groq_key:
                     break
                 tried_groq_keys.add(groq_key)
@@ -2726,21 +2871,27 @@ class GeminiTranscriberService:
                     wav_data = await asyncio.to_thread(_do_groq_tts_post, url, data_bytes, headers)
                     if wav_data and len(wav_data) > 44:
                         if not api_key:
-                            self._clear_key_cooldown(groq_key)
+                            self._clear_key_cooldown(groq_key, scope="tts")
                         return wav_data, None
                     return None, _tr("transcriber.groq_tts_empty", fallback="Groq TTS returned empty audio")
                 except urllib.error.HTTPError as e:
                     err_body = e.read().decode("utf-8", errors="replace")
                     last_err = _tr("transcriber.groq_tts_http_err", fallback="Groq TTS error {code}: {body}", code=e.code, body=err_body[:200])
-                    should_switch, cd_sec = self._classify_key_error(last_err)
+                    should_switch, cd_sec = self._classify_key_error(f"http {e.code} {last_err}")
                     if not api_key and cd_sec > 0 and len(groq_keys) > 1:
-                        self._mark_key_cooldown(groq_key, cd_sec, last_err[:80])
+                        self._mark_key_cooldown(groq_key, cd_sec, last_err[:80], scope="tts")
                     if not api_key and should_switch and len(groq_keys) > 1:
-                        logger.warning(f"[TRANSCRIBER] Groq TTS key ...{groq_key[-6:] if len(groq_key)>6 else groq_key} rate limited ({e.code}). Switching key...")
+                        logger.warning(f"[TRANSCRIBER] Groq TTS key ...{groq_key[-6:] if len(groq_key)>6 else groq_key} error ({e.code}). Switching key...")
                         continue
                     return None, last_err
                 except Exception as e:
                     last_err = _tr("transcriber.groq_tts_err", fallback="Groq TTS error: {error}", error=e)
+                    should_switch, cd_sec = self._classify_key_error(str(e))
+                    if not api_key and cd_sec > 0 and len(groq_keys) > 1:
+                        self._mark_key_cooldown(groq_key, cd_sec, str(e)[:80], scope="tts")
+                    if not api_key and should_switch and len(groq_keys) > 1:
+                        logger.warning(f"[TRANSCRIBER] Groq TTS key ...{groq_key[-6:] if len(groq_key)>6 else groq_key} network error ({e}). Switching key...")
+                        continue
                     return None, last_err
             return None, last_err
 
@@ -2751,9 +2902,9 @@ class GeminiTranscriberService:
         style_temp = style_cfg["temperature"]
         prompt_text = f"{style_prefix}{clean_text}" if style_prefix else clean_text
 
-        tts_model = model or self.tts_model or "gemini-3.1-flash-tts-preview"
-        if tts_model.startswith("models/"):
-            tts_model = tts_model[len("models/"):]
+        tts_model, m_err = self._require_gemini_tts_model(model or self.tts_model)
+        if m_err or not tts_model:
+            return None, m_err
         raw_voice = voice or self.tts_voice or "auto"
         tts_voice = resolve_tts_voice(raw_voice, gender=gender, pitch=pitch)
 
@@ -2786,7 +2937,7 @@ class GeminiTranscriberService:
             result_json, err = await asyncio.to_thread(self._http_post_json, url, payload)
         else:
             result_json, err = await asyncio.to_thread(
-                self._http_post_json_with_retry, endpoint, payload
+                self._http_post_json_with_retry, endpoint, payload, "tts"
             )
         if err or not result_json:
             return None, err or _tr("transcriber.gemini_tts_empty_resp", fallback="Empty response from Gemini TTS")
@@ -2915,6 +3066,7 @@ class GeminiTranscriberService:
                     noise_w=0.8
                 )
                 if c_wav and self.broadcast_fn:
+                    c_wav = await asyncio.to_thread(normalize_tts_wav_loudness, c_wav)
                     c_dur = self._tempo_controller.note_auxiliary_wav(hid, slot, c_wav, playback_rate=1.0)
                     b64_wav = base64.b64encode(c_wav).decode("ascii")
                     await self.broadcast_fn({
@@ -2957,6 +3109,7 @@ class GeminiTranscriberService:
                     gender=gender
                 )
                 if c_wav and self.broadcast_fn:
+                    c_wav = await asyncio.to_thread(normalize_tts_wav_loudness, c_wav)
                     c_dur = self._tempo_controller.note_auxiliary_wav(hid, slot, c_wav, playback_rate=0.95)
                     b64_wav = base64.b64encode(c_wav).decode("ascii")
                     await self.broadcast_fn({
@@ -3005,6 +3158,7 @@ class GeminiTranscriberService:
                     speed=0.95
                 )
                 if c_wav and self.broadcast_fn:
+                    c_wav = await asyncio.to_thread(normalize_tts_wav_loudness, c_wav)
                     c_dur = self._tempo_controller.note_auxiliary_wav(hid, slot, c_wav, playback_rate=1.0)
                     b64_wav = base64.b64encode(c_wav).decode("ascii")
                     await self.broadcast_fn({
@@ -3253,14 +3407,16 @@ class GeminiTranscriberService:
                     }
                 }
 
-                model_name = self.model
-                if model_name.startswith("models/"):
-                    model_name = model_name[len("models/"):]
+                model_name, m_err = self._require_gemini_model()
+                if m_err or not model_name:
+                    logger.warning(f"[TRANSCRIBER] TS{slot} Stage 1 skipped: {m_err}")
+                    await self._notify_error(hid, slot, m_err)
+                    return
                 endpoint = f"models/{model_name}:generateContent"
 
                 try:
                     result_json, err = await asyncio.to_thread(
-                        self._http_post_json_with_retry, endpoint, payload_stage1
+                        self._http_post_json_with_retry, endpoint, payload_stage1, "asr"
                     )
                     if err or not result_json:
                         error_text = err or _tr("transcriber.gemini_asr_empty_resp", fallback="Empty response from Gemini API (ASR)")
@@ -3550,7 +3706,7 @@ class GeminiTranscriberService:
                         translation_failed = True
                         await self._notify_error(hid, slot, str(e), stage="translate")
                 elif self.translation_engine == "groq":
-                    if not self.groq_api_key and not self.groq_api_keys:
+                    if not self.get_all_groq_keys():
                         logger.warning(f"[TRANSCRIBER] TS{slot}: Groq API key missing for translation. Keeping original.")
                         translated_text = original_text
                         translation_failed = True
@@ -3574,58 +3730,64 @@ class GeminiTranscriberService:
                         translated_text = original_text
                         translation_failed = True
                     else:
-                        model_name = self.model
-                        if model_name.startswith("models/"):
-                            model_name = model_name[len("models/"):]
-                        endpoint = f"models/{model_name}:generateContent"
-
-                        source_lang_en = self._resolve_lang_name_en(detected_lang)
-                        target_lang_en = self._resolve_lang_name_en(target_lang_code)
-                        stage2_instruction = self._build_stage2_translation_instruction(
-                            source_lang_en,
-                            target_lang_en,
-                            semantic_optimization=self.semantic_optimization
-                        )
-                        ctx_prefix = f"{stage2_ctx_block}\n\n" if stage2_ctx_block else ""
-                        stage2_user_text = f"{ctx_prefix}Translate this amateur radio transmission from {source_lang_en} into {target_lang_en}:\n{original_text}"
-
-                        payload_stage2 = {
-                            "contents": [
-                                {
-                                    "parts": [
-                                        {
-                                            "text": stage2_user_text
-                                        }
-                                    ]
-                                }
-                            ],
-                            "system_instruction": {
-                                "parts": [
-                                    {
-                                        "text": stage2_instruction
-                                    }
-                                ]
-                            },
-                            "generationConfig": {
-                                "temperature": 0.0,
-                                "response_mime_type": "application/json"
-                            }
-                        }
-
-                        result2_json, err2 = await asyncio.to_thread(
-                            self._http_post_json_with_retry, endpoint, payload_stage2
-                        )
-                        if result2_json:
-                            parsed2 = self._extract_result(result2_json)
-                            if parsed2 and isinstance(parsed2.get("text"), str):
-                                translated_text = clean_transcription_text(parsed2.get("text", "").strip())
-                            else:
-                                translated_text = original_text
-                                translation_failed = True
-                        else:
-                            logger.warning(f"[TRANSCRIBER] TS{slot} Stage 2 translation failed: {err2}. Falling back to original.")
+                        model_name, m_err = self._require_gemini_model()
+                        if m_err or not model_name:
+                            logger.warning(f"[TRANSCRIBER] TS{slot} Stage 2 Gemini skipped: {m_err}")
+                            await self._notify_error(hid, slot, m_err)
                             translated_text = original_text
                             translation_failed = True
+                            endpoint = None
+                        else:
+                            endpoint = f"models/{model_name}:generateContent"
+
+                        if endpoint:
+                            source_lang_en = self._resolve_lang_name_en(detected_lang)
+                            target_lang_en = self._resolve_lang_name_en(target_lang_code)
+                            stage2_instruction = self._build_stage2_translation_instruction(
+                                source_lang_en,
+                                target_lang_en,
+                                semantic_optimization=self.semantic_optimization
+                            )
+                            ctx_prefix = f"{stage2_ctx_block}\n\n" if stage2_ctx_block else ""
+                            stage2_user_text = f"{ctx_prefix}Translate this amateur radio transmission from {source_lang_en} into {target_lang_en}:\n{original_text}"
+
+                            payload_stage2 = {
+                                "contents": [
+                                    {
+                                        "parts": [
+                                            {
+                                                "text": stage2_user_text
+                                            }
+                                        ]
+                                    }
+                                ],
+                                "system_instruction": {
+                                    "parts": [
+                                        {
+                                            "text": stage2_instruction
+                                        }
+                                    ]
+                                },
+                                "generationConfig": {
+                                    "temperature": 0.0,
+                                    "response_mime_type": "application/json"
+                                }
+                            }
+
+                            result2_json, err2 = await asyncio.to_thread(
+                                self._http_post_json_with_retry, endpoint, payload_stage2, "translate"
+                            )
+                            if result2_json:
+                                parsed2 = self._extract_result(result2_json)
+                                if parsed2 and isinstance(parsed2.get("text"), str):
+                                    translated_text = clean_transcription_text(parsed2.get("text", "").strip())
+                                else:
+                                    translated_text = original_text
+                                    translation_failed = True
+                            else:
+                                logger.warning(f"[TRANSCRIBER] TS{slot} Stage 2 translation failed: {err2}. Falling back to original.")
+                                translated_text = original_text
+                                translation_failed = True
                 else:
                     translated_text = original_text
 
@@ -3914,6 +4076,8 @@ class GeminiTranscriberService:
                         )
                         if wav_bytes and tempo_plan.trim_silence:
                             wav_bytes = await asyncio.to_thread(trim_wav_silence, wav_bytes)
+                        if wav_bytes:
+                            wav_bytes = await asyncio.to_thread(normalize_tts_wav_loudness, wav_bytes)
                         if wav_bytes and self.broadcast_fn:
                             client_rate = 1.0 if self.tts_auto_speed else (1.04 if effective_turn == 2 else 0.97)
                             audio_dur = self._tempo_controller.commit_synthesized_wav(
@@ -4043,6 +4207,7 @@ class GeminiTranscriberService:
                                 wav_bytes = await asyncio.to_thread(
                                     time_stretch_wav_wsola, wav_bytes, tempo_plan.effective_speed
                                 )
+                                wav_bytes = await asyncio.to_thread(normalize_tts_wav_loudness, wav_bytes)
                             if wav_bytes and self.broadcast_fn:
                                 applied_spd = tempo_plan.effective_speed if tempo_plan.speed_applied_on_server else 1.0
                                 audio_dur = self._tempo_controller.commit_synthesized_wav(
@@ -4376,14 +4541,14 @@ class GeminiTranscriberService:
             }
         }
 
-        model_name = self.model
-        if model_name.startswith("models/"):
-            model_name = model_name[len("models/"):]
+        model_name, m_err = self._require_gemini_model()
+        if m_err or not model_name:
+            return None, None, m_err
         endpoint = f"models/{model_name}:generateContent"
 
         try:
             result_json, err = await asyncio.to_thread(
-                self._http_post_json_with_retry, endpoint, payload_stage1
+                self._http_post_json_with_retry, endpoint, payload_stage1, "asr"
             )
             if err or not result_json:
                 return None, None, err or _tr("transcriber.gemini_asr_empty_resp", fallback="Empty response from Gemini API (ASR)")
@@ -4464,7 +4629,7 @@ class GeminiTranscriberService:
             }
 
             result2_json, err2 = await asyncio.to_thread(
-                self._http_post_json_with_retry, endpoint, payload_stage2
+                self._http_post_json_with_retry, endpoint, payload_stage2, "translate"
             )
             if result2_json:
                 parsed2 = self._extract_result(result2_json)
@@ -4517,7 +4682,7 @@ class GeminiTranscriberService:
                 return text, str(e)
 
         if self.translation_engine == "groq":
-            if not self.groq_api_key and not self.groq_api_keys:
+            if not self.get_all_groq_keys():
                 return text, "Groq API key missing"
             tr_res, tr_err = await asyncio.to_thread(
                 self._post_groq_translate_with_retry, text, (source_lang or ""), target_code
@@ -4557,13 +4722,13 @@ class GeminiTranscriberService:
                 "response_mime_type": "application/json"
             }
         }
-        model_name = self.model
-        if model_name.startswith("models/"):
-            model_name = model_name[len("models/"):]
+        model_name, m_err = self._require_gemini_model()
+        if m_err or not model_name:
+            return text, m_err
         endpoint = f"models/{model_name}:generateContent"
         try:
             result2_json, err2 = await asyncio.to_thread(
-                self._http_post_json_with_retry, endpoint, payload_stage2
+                self._http_post_json_with_retry, endpoint, payload_stage2, "translate"
             )
             if result2_json:
                 parsed2 = self._extract_result(result2_json)
@@ -4669,7 +4834,7 @@ class GeminiTranscriberService:
             return [_localize_model_item(m) for m in (DEFAULT_MODELS_DATA + DEFAULT_TTS_MODELS_DATA)]
         tried = set()
         for _ in range(min(len(active_keys), 3)):
-            cand = self._get_next_key(exclude=tried)
+            cand = self._get_next_key(exclude=tried, scope="models")
             if not cand:
                 break
             tried.add(cand)
@@ -4714,8 +4879,10 @@ class GeminiTranscriberService:
                     if not id_lower.startswith("gemini-"):
                         continue
 
-                    # Filter out non-audio modalities
+                    # Filter out non-audio modalities and retired/shut-down models
                     if any(ex in id_lower for ex in exclude_substrings):
+                        continue
+                    if is_retired_gemini_asr_model(short_id) or is_retired_gemini_tts_model(short_id):
                         continue
 
                     # If already in curated catalog, use curated details
@@ -4796,18 +4963,18 @@ class GeminiTranscriberService:
                     cat = item.get("category", "transcribe")
                     if cat == "transcribe":
                         order = 0
-                        if cid == "gemini-3.1-flash-lite": sub = 0
-                        elif cid == "gemini-3.5-flash": sub = 1
-                        elif cid == "gemini-3.5-flash-lite": sub = 2
-                        elif cid == "gemini-3.1-flash-lite-preview": sub = 3
+                        if cid == "gemini-3.5-flash-lite": sub = 0
+                        elif cid == "gemini-3.8-flash": sub = 1
+                        elif cid == "gemini-4-hydrogen": sub = 2
+                        elif cid == "gemini-3.5-transcribe": sub = 3
                         elif cid == "gemini-3.6-flash": sub = 4
-                        elif cid == "gemini-3.7-flash": sub = 5
-                        elif cid == "gemini-3.8-flash": sub = 6
-                        elif cid == "gemini-flash-latest": sub = 7
-                        elif cid == "gemini-flash-lite-latest": sub = 8
-                        elif cid == "gemini-2.5-flash": sub = 9
-                        elif cid == "gemini-2.5-flash-lite": sub = 10
-                        elif cid == "gemini-3.5-transcribe": sub = 11
+                        elif cid == "gemini-4-argon": sub = 5
+                        elif cid == "gemini-4-neon": sub = 6
+                        elif cid == "gemini-4-carbon": sub = 7
+                        elif cid == "gemini-flash-latest": sub = 8
+                        elif cid == "gemini-flash-lite-latest": sub = 9
+                        elif cid == "gemini-3.1-flash-lite": sub = 10
+                        elif cid == "gemini-2.5-flash-lite": sub = 11
                         elif "flash-lite" in cid: sub = 12
                         elif "flash" in cid: sub = 13
                         elif "transcribe" in cid: sub = 14
@@ -4815,14 +4982,12 @@ class GeminiTranscriberService:
                         else: sub = 16
                     else:
                         order = 1
-                        if cid == "gemini-3.1-flash-tts-preview": sub = 0
-                        elif cid == "gemini-3.8-flash-lite-tts": sub = 1
-                        elif cid == "gemini-3.8-flash-tts": sub = 2
-                        elif cid == "gemini-2.5-flash-preview-tts": sub = 3
-                        elif cid == "gemini-2.5-pro-preview-tts": sub = 4
-                        elif "live" in cid or "native-audio" in cid: sub = 5
-                        elif "tts" in cid: sub = 6
-                        else: sub = 7
+                        if cid == "gemini-3.8-flash-lite-tts": sub = 0
+                        elif cid == "gemini-3.8-flash-tts": sub = 1
+                        elif cid == "gemini-3.8-live": sub = 2
+                        elif "tts" in cid: sub = 3
+                        elif "live" in cid or "native-audio" in cid: sub = 4
+                        else: sub = 5
                     return (order, sub, cid)
 
                 result.sort(key=sort_key)

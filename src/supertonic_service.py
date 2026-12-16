@@ -543,12 +543,18 @@ class SupertonicService:
                     sess_opts = ort.SessionOptions()
                     sess_opts.intra_op_num_threads = 2
                     sess_opts.inter_op_num_threads = 1
+                    sess_opts.enable_cpu_mem_arena = False
                     kwargs["onnx_kwargs"] = {"sess_options": sess_opts}
                 except Exception:
                     pass
 
             logger.info(f"[SUPERTONIC] Loading Supertonic 3 ONNX model from {self.model_dir}...")
             self._tts = tts_cls(**kwargs)
+            try:
+                import memguard
+                memguard.notify_model_loaded("supertonic-3")
+            except Exception:
+                pass
             logger.info(
                 f"[SUPERTONIC] Supertonic 3 loaded (sample_rate={getattr(self._tts, 'sample_rate', 44100)} Hz)."
             )

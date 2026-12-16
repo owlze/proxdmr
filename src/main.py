@@ -457,13 +457,13 @@ transcriber_service = GeminiTranscriberService(broadcast_fn=broadcast_json)
 transcriber_service.configure(
     enabled=getattr(app_settings, "transcriber_enabled", False),
     api_key=getattr(app_settings, "transcriber_api_key", ""),
-    model=getattr(app_settings, "transcriber_model", "gemini-3.1-flash-lite"),
+    model=getattr(app_settings, "transcriber_model", ""),
     target_lang=getattr(app_settings, "transcriber_target_lang", "ru"),
     source_lang=getattr(app_settings, "transcriber_source_lang", "auto"),
     api_keys=getattr(app_settings, "transcriber_api_keys", []),
     tts_enabled=getattr(app_settings, "tts_enabled", False),
-    tts_engine=getattr(app_settings, "tts_engine", "gemini"),
-    tts_model=getattr(app_settings, "tts_model", "gemini-3.1-flash-tts-preview"),
+    tts_engine=getattr(app_settings, "tts_engine", "piper"),
+    tts_model=getattr(app_settings, "tts_model", ""),
     tts_voice=getattr(app_settings, "tts_voice", "Puck"),
     tts_speed=getattr(app_settings, "tts_speed", 1.0),
     tts_auto_speed=getattr(app_settings, "tts_auto_speed", False),
@@ -509,6 +509,9 @@ def get_hotspots_for_ping():
                 d["_last_asl_node"] = getattr(rt, "_last_asl_node", None)
                 d["user_id"] = getattr(rt, "user_id", 1)
                 d["allstar_node"] = getattr(getattr(rt, "config", rt), "allstar_node", "1999")
+                d["allstar_mode"] = getattr(getattr(rt, "config", rt), "allstar_mode", "node")
+                asl_cl = getattr(rt, "allstar_client", None)
+                d["asl_client_rtt"] = getattr(asl_cl, "current_rtt_ms", 0.0) if asl_cl else 0.0
             else:
                 d = {
                     "id": cfg.id,
@@ -516,6 +519,7 @@ def get_hotspots_for_ping():
                     "bm_master_host": cfg.bm_master_host,
                     "network_type": getattr(cfg, "network_type", "bm") or "bm",
                     "allstar_node": getattr(cfg, "allstar_node", "1999"),
+                    "allstar_mode": getattr(cfg, "allstar_mode", "node"),
                     "status": "OFFLINE",
                 }
             d["is_primary"] = (i == 0)
@@ -920,13 +924,13 @@ async def _revert_demo_runtime_state():
                 await broadcast_json({
                     "type": "transcriber_settings_change",
                     "enabled": getattr(s_admin, "transcriber_enabled", False),
-                    "model": getattr(s_admin, "transcriber_model", "gemini-3.5-flash"),
+                    "model": getattr(s_admin, "transcriber_model", ""),
                     "target_lang": getattr(transcriber_service, "target_lang", "ru"),
                     "source_lang": getattr(transcriber_service, "source_lang", "auto"),
                     "has_key": bool(s_admin.transcriber_api_key or getattr(s_admin, "transcriber_api_keys", [])),
                     "tts_enabled": getattr(transcriber_service, "tts_enabled", False),
                     "tts_engine": getattr(transcriber_service, "tts_engine", "piper"),
-                    "tts_model": getattr(transcriber_service, "tts_model", "gemini-3.1-flash-tts-preview"),
+                    "tts_model": getattr(transcriber_service, "tts_model", ""),
                     "tts_voice": getattr(transcriber_service, "tts_voice", "auto"),
                     "tts_speed": getattr(transcriber_service, "tts_speed", 1.0),
                     "tts_auto_speed": getattr(transcriber_service, "tts_auto_speed", False),
@@ -1101,13 +1105,13 @@ def _configure_transcriber_from_settings(user_app_settings: AppSettings):
     transcriber_service.configure(
         enabled=getattr(user_app_settings, "transcriber_enabled", False),
         api_key=getattr(user_app_settings, "transcriber_api_key", ""),
-        model=getattr(user_app_settings, "transcriber_model", "gemini-3.1-flash-lite"),
+        model=getattr(user_app_settings, "transcriber_model", ""),
         target_lang=getattr(user_app_settings, "transcriber_target_lang", "ru"),
         source_lang=getattr(user_app_settings, "transcriber_source_lang", "auto"),
         api_keys=getattr(user_app_settings, "transcriber_api_keys", []),
         tts_enabled=getattr(user_app_settings, "tts_enabled", False),
         tts_engine=getattr(user_app_settings, "tts_engine", "piper"),
-        tts_model=getattr(user_app_settings, "tts_model", "gemini-3.1-flash-tts-preview"),
+        tts_model=getattr(user_app_settings, "tts_model", ""),
         tts_voice=getattr(user_app_settings, "tts_voice", "ru_RU-terra5871-medium"),
         tts_speed=getattr(user_app_settings, "tts_speed", 1.0),
         tts_auto_speed=getattr(user_app_settings, "tts_auto_speed", False),
@@ -2079,7 +2083,7 @@ async def admin_test_alert(request: Request, body: Optional[AdminAlertTestReques
         fallback_label = os.environ.get("SERVER_LABEL") or socket.gethostname()
         srv_prefix = alerts_config.format_server_prefix(cfg, fallback_label)
         effective_label = str(cfg.get("server_label") or "").strip() or fallback_label
-        utc_now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        ts_str = alerts_config.format_alert_timestamp(cfg)
         t_lang = str(cfg.get("language") or "").strip() or None
         msg = (
             f"<b>{srv_prefix} {_tr('alerts.test_title', lang=t_lang, fallback='🧪 Test Alert')}</b>\n\n"
@@ -2087,7 +2091,7 @@ async def admin_test_alert(request: Request, body: Optional[AdminAlertTestReques
             f"{_tr('alerts.test_host', lang=t_lang, fallback='Host')}: <code>{effective_label}</code>\n"
             f"{_tr('alerts.test_version', lang=t_lang, fallback='ProxDMR Version')}: <code>{APP_VERSION}</code>\n"
             f"{_tr('alerts.test_status', lang=t_lang, fallback='Status')}: <code>OK</code>\n\n"
-            f"<i>⏱ {utc_now}</i>"
+            f"<i>⏱ {ts_str}</i>"
         )
         ok, err = alerts_config.send_telegram_direct(cfg, msg)
         return {"mode": "direct", "ok": ok, "error": err}
@@ -3004,7 +3008,8 @@ async def update_hotspot(hotspot_id: str, cfg: HotspotConfig, request: Request, 
                 detail=_tr("hotspots.ssid_taken", fallback="SSID {ssid} is already taken by another hotspot with the same DMR ID on this network. Choose a free SSID", ssid=cfg.bm_ssid)
             )
     _register_svx_server_from_cfg(cfg)
-    rt = await hotspot_manager.update_hotspot(cfg, auto_connect=True if reconnect else None, user_id=uid)
+    should_auto_connect = True if (reconnect or (was_hidden and not is_now_hidden and getattr(cfg, "autoconnect", True))) else None
+    rt = await hotspot_manager.update_hotspot(cfg, auto_connect=should_auto_connect, user_id=uid)
     if not rt:
         raise HTTPException(status_code=404, detail=_tr("hotspots.not_found", fallback="Hotspot not found"))
     await save_user_settings(uid, user_sett.model_dump())
@@ -3995,7 +4000,7 @@ async def get_transcriber_settings(request: Request):
             "api_key": ("••••••••••••" if (is_demo and getattr(s, "transcriber_api_key", "")) else getattr(s, "transcriber_api_key", "")),
             "api_keys": (["••••••••••••"] if (is_demo and getattr(s, "transcriber_api_keys", [])) else (getattr(s, "transcriber_api_keys", []) or [])),
             "transcriber_engine": getattr(s, "transcriber_engine", "groq"),
-            "model": getattr(s, "transcriber_model", "gemini-3.5-flash"),
+            "model": getattr(live_ts, "model", "") if live_ts is not None else getattr(s, "transcriber_model", ""),
             "translation_engine": getattr(s, "translation_engine", "groq"),
             "semantic_optimization": getattr(live_ts, "semantic_optimization", getattr(s, "semantic_optimization", False)),
             "target_lang": getattr(live_ts, "target_lang", None) or getattr(s, "transcriber_target_lang", "ru"),
@@ -4010,7 +4015,7 @@ async def get_transcriber_settings(request: Request):
             "groq_use_other_keys": getattr(s, "groq_use_other_keys", True),
             "tts_enabled": getattr(live_ts, "tts_enabled", getattr(s, "tts_enabled", False)),
             "tts_engine": getattr(live_ts, "tts_engine", None) or getattr(s, "tts_engine", "piper"),
-            "tts_model": getattr(live_ts, "tts_model", None) or getattr(s, "tts_model", "gemini-3.1-flash-tts-preview"),
+            "tts_model": getattr(live_ts, "tts_model", "") if live_ts is not None else getattr(s, "tts_model", ""),
             "tts_voice": getattr(live_ts, "tts_voice", None) or getattr(s, "tts_voice", "ru_RU-terra5871-medium"),
             "tts_voices_by_engine": dict(getattr(s, "tts_voices_by_engine", None) or {}),
             "tts_speed": getattr(live_ts, "tts_speed", None) or getattr(s, "tts_speed", 1.0),
@@ -4098,13 +4103,13 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
         await broadcast_json({
             "type": "transcriber_settings_change",
             "enabled": getattr(s, "transcriber_enabled", False),
-            "model": getattr(s, "transcriber_model", "gemini-3.5-flash"),
+            "model": getattr(s, "transcriber_model", ""),
             "target_lang": getattr(transcriber_service, "target_lang", "ru"),
             "source_lang": getattr(transcriber_service, "source_lang", "auto"),
             "has_key": bool(s.transcriber_api_key or getattr(s, "transcriber_api_keys", [])),
             "tts_enabled": getattr(transcriber_service, "tts_enabled", False),
             "tts_engine": getattr(transcriber_service, "tts_engine", "piper"),
-            "tts_model": getattr(transcriber_service, "tts_model", "gemini-3.1-flash-tts-preview"),
+            "tts_model": getattr(transcriber_service, "tts_model", ""),
             "tts_voice": getattr(transcriber_service, "tts_voice", "auto"),
             "tts_speed": getattr(transcriber_service, "tts_speed", 1.0),
             "tts_auto_speed": getattr(transcriber_service, "tts_auto_speed", False),
@@ -4133,7 +4138,7 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
                 "api_key": ("••••••••••••" if getattr(s, "transcriber_api_key", "") else ""),
                 "api_keys": (["••••••••••••"] if getattr(s, "transcriber_api_keys", []) else []),
                 "transcriber_engine": getattr(s, "transcriber_engine", "groq"),
-                "model": getattr(s, "transcriber_model", "gemini-3.5-flash"),
+                "model": getattr(s, "transcriber_model", ""),
                 "translation_engine": getattr(s, "translation_engine", "groq"),
                 "semantic_optimization": getattr(transcriber_service, "semantic_optimization", False),
                 "target_lang": getattr(transcriber_service, "target_lang", "ru"),
@@ -4144,7 +4149,7 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
                 "groq_use_first_key_only": getattr(s, "groq_use_first_key_only", False),
                 "tts_enabled": getattr(transcriber_service, "tts_enabled", False),
                 "tts_engine": getattr(transcriber_service, "tts_engine", "piper"),
-                "tts_model": getattr(transcriber_service, "tts_model", "gemini-3.1-flash-tts-preview"),
+                "tts_model": getattr(transcriber_service, "tts_model", ""),
                 "tts_voice": getattr(transcriber_service, "tts_voice", "auto"),
                 "tts_speed": getattr(transcriber_service, "tts_speed", 1.0),
                 "tts_auto_speed": getattr(transcriber_service, "tts_auto_speed", False),
@@ -4268,7 +4273,7 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
     if update.tts_engine is not None and update.tts_engine != getattr(s, "tts_engine", "gemini"):
         s.tts_engine = update.tts_engine
         changed = True
-    if update.tts_model is not None and update.tts_model != getattr(s, "tts_model", "gemini-3.1-flash-tts-preview"):
+    if update.tts_model is not None and update.tts_model != getattr(s, "tts_model", ""):
         s.tts_model = update.tts_model
         changed = True
     if update.tts_voice is not None and update.tts_voice != getattr(s, "tts_voice", "auto"):
@@ -4360,8 +4365,8 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
             "source_lang": getattr(s, "transcriber_source_lang", "auto"),
             "has_key": bool(s.transcriber_api_key or getattr(s, "transcriber_api_keys", [])),
             "tts_enabled": getattr(s, "tts_enabled", False),
-            "tts_engine": getattr(s, "tts_engine", "gemini"),
-            "tts_model": getattr(s, "tts_model", "gemini-3.1-flash-tts-preview"),
+            "tts_engine": getattr(s, "tts_engine", "piper"),
+            "tts_model": getattr(s, "tts_model", ""),
             "tts_voice": getattr(s, "tts_voice", "auto"),
             "tts_voices_by_engine": dict(getattr(s, "tts_voices_by_engine", None) or {}),
             "tts_speed": getattr(s, "tts_speed", 1.0),
@@ -4405,8 +4410,8 @@ async def update_transcriber_settings(update: TranscriberSettingsUpdate, request
             "groq_use_first_key": getattr(s, "groq_use_first_key", True),
             "groq_use_other_keys": getattr(s, "groq_use_other_keys", True),
             "tts_enabled": getattr(s, "tts_enabled", False),
-            "tts_engine": getattr(s, "tts_engine", "gemini"),
-            "tts_model": getattr(s, "tts_model", "gemini-3.1-flash-tts-preview"),
+            "tts_engine": getattr(s, "tts_engine", "piper"),
+            "tts_model": getattr(s, "tts_model", ""),
             "tts_voice": getattr(s, "tts_voice", "auto"),
             "tts_voices_by_engine": dict(getattr(s, "tts_voices_by_engine", None) or {}),
             "tts_speed": getattr(s, "tts_speed", 1.0),
@@ -4507,8 +4512,17 @@ async def test_transcriber_tts(req: TtsTestRequest, request: Request):
     test_text = (req.text or "").strip()
     if not test_text or test_text in TTS_TEST_PHRASES.values():
         test_text = get_tts_test_phrase(target_lang)
-    eff_api_key = req.api_key
+    eff_api_key = (req.api_key or "").strip() or None
     if (user and user.get("is_demo")) or (eff_api_key and "•" in eff_api_key):
+        eff_api_key = None
+    elif req_engine == "gemini" and (transcriber_service.api_keys or transcriber_service.api_key):
+        # Всегда используем серверную Round-Robin карусель и флаги use_first_key / use_other_keys
+        eff_api_key = None
+    elif req_engine == "groq" and (
+        transcriber_service.groq_api_keys
+        or transcriber_service.groq_api_key
+        or (eff_api_key and eff_api_key in (transcriber_service.api_keys or []))
+    ):
         eff_api_key = None
     wav_bytes, err = await transcriber_service.synthesize_speech(
         text=test_text,
@@ -4710,7 +4724,9 @@ async def api_rumble_asr_download(request: Request):
 
 @app.get("/api/transcriber/models")
 async def get_transcriber_models(api_key: Optional[str] = None):
-    clean_k = api_key.strip() if (api_key and not api_key.startswith("•")) else None
+    clean_k = api_key.strip() if (api_key and "•" not in api_key) else None
+    if clean_k and (clean_k in (transcriber_service.api_keys or []) or clean_k == transcriber_service.api_key):
+        clean_k = None
     _ctx = contextvars.copy_context()
     models = await asyncio.to_thread(_ctx.run, transcriber_service.fetch_available_models_with_pool, clean_k)
     transcribe_models = [
@@ -5769,10 +5785,16 @@ async def test_hotspot_password(request: Request):
     except Exception:
         port = 62031
 
-    if not host:
+    asl_mode_req = str(body.get("allstar_mode") or "node").strip().lower()
+    asl_node_req = str(body.get("allstar_node") or "1999").strip() or "1999"
+    if net_type == "allstar" and not host:
+        host = "127.0.0.1"
+
+    if not host and net_type != "allstar":
         return {"ok": False, "detail": _tr("hotspots.server_addr_required", fallback="Server address not specified")}
 
-    if not password and net_type not in ("ysf", "m17", "dstar"):
+    is_asl_private = (net_type == "allstar" and asl_mode_req != "appauth" and asl_node_req == "1999")
+    if not password and not is_asl_private and net_type not in ("ysf", "m17", "dstar"):
         return {"ok": False, "detail": _tr("hotspots.password_required", fallback="Password not specified")}
 
     # 1. Fast verification: if this hotspot is ALREADY ONLINE in ProxDMR with matching credentials
@@ -5780,7 +5802,7 @@ async def test_hotspot_password(request: Request):
         user = _get_user_from_request(request) if request else None
         uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
         rt = (hotspot_manager.get_runtime(uid, hid) if hid else None) or hotspot_manager.get_active_runtime(uid)
-        if rt and getattr(rt, "status", None) and getattr(rt.status, "value", "") == "ONLINE":
+        if net_type != "allstar" and rt and getattr(rt, "status", None) and getattr(rt.status, "value", "") == "ONLINE":
             rt_cfg = getattr(rt, "config", None)
             if net_type == "svx":
                 rt_host = str(getattr(rt_cfg, "svx_host", "") or getattr(rt_cfg, "bm_master_host", "")).strip().lower()
@@ -5848,25 +5870,61 @@ async def test_hotspot_password(request: Request):
         _ctx = contextvars.copy_context()
         return await asyncio.to_thread(_ctx.run, _check_m17)
 
-    # Special case: AllStarLink (IAX2 node socket check)
+    # Special case: AllStarLink (ASL002 AppAuth portal verification or ASL3 HTTP registration check)
     if net_type == "allstar":
-        def _check_asl():
-            import socket
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.settimeout(2.5)
+        user = _get_user_from_request(request) if request else None
+        uid = user["user_id"] if user else (hotspot_manager.active_user_id or 1)
+        callsign_req = str(body.get("callsign") or "").strip()
+
+        if asl_mode_req == "appauth":
             try:
-                poke_frame = bytes.fromhex("8000000000000000061e0000")
-                sock.sendto(poke_frame, (host, port or 4569))
-                data, _ = sock.recvfrom(512)
-                return {"ok": True, "detail": _tr("hotspots.asl_node_replied", fallback="AllStarLink node (IAX2) responded")}
-            except socket.timeout:
-                return {"ok": True, "detail": _tr("hotspots.asl_iax2_open", fallback="IAX2 port is open (node password saved)")}
-            except Exception as e:
-                return {"ok": False, "detail": _tr("hotspots.asl_conn_err", fallback="Error connecting to ASL node: {error}", error=e)}
-            finally:
-                sock.close()
+                from allstar_engine import request_appauth_token
+            except ImportError:
+                from src.allstar_engine import request_appauth_token
+            tok_res = await request_appauth_token(callsign_req, password)
+            if tok_res.get("ok"):
+                return {
+                    "ok": True,
+                    "detail": f"AppAuth OK ({tok_res.get('callsign')}): портал AllStarLink.org подтвердил пароль аккаунта"
+                }
+            reason = str(tok_res.get("reason") or "auth_rejected")
+            if reason == "missing_credentials":
+                return {"ok": False, "detail": "Укажите реальный позывной (Callsign) и пароль входа на портал AllStarLink.org"}
+            if reason == "rate_limited":
+                return {"ok": False, "detail": "Слишком частые запросы к AllStarLink API (429) — повторите через пару секунд"}
+            if reason in ("auth_rejected", "http_401", "http_403"):
+                return {
+                    "ok": False,
+                    "detail": "Портал AllStarLink.org отклонил вход AppAuth: укажите пароль вашего аккаунта на сайте allstarlink.org (он отличается от пароля ноды Node Password!)"
+                }
+            return {"ok": False, "detail": f"Ошибка проверки AppAuth на портале AllStarLink.org ({reason})"}
+
+        # Node mode (own ASL3 node)
+        if asl_node_req == "1999":
+            return {"ok": True, "detail": "Локальная приватная нода 1999 не требует регистрации на портале AllStarLink.org"}
+        if not asl_node_req.isdigit() or int(asl_node_req) < 2000:
+            return {"ok": False, "detail": f"Некорректный номер публичной ноды AllStarLink: {asl_node_req} (ожидается >= 2000 или 1999)"}
+
+        def _check_asl_node_reg():
+            from asl_container_manager import asl_container_mgr
+            rt_cur = hotspot_manager.get_runtime(uid, hid) if hid else None
+            saved_pwd = str(getattr(getattr(rt_cur, "config", None), "bm_password", "") or "").strip() if rt_cur else ""
+            saved_node = str(getattr(getattr(rt_cur, "config", None), "allstar_node", "") or "").strip() if rt_cur else ""
+            if asl_container_mgr.docker.is_available() and saved_node == asl_node_req and saved_pwd == password:
+                reg_out = asl_container_mgr.execute_asterisk_cmd(str(uid), asl_node_req, "rpt show registrations") or ""
+                if "Registered" in reg_out:
+                    return {"ok": True, "detail": f"Нода {asl_node_req} успешно авторизована на сервере AllStarLink (HTTPS Registered)"}
+                if "Rejected" in reg_out or "Auth" in reg_out:
+                    return {"ok": False, "detail": f"Сервер AllStarLink отклонил пароль ноды {asl_node_req} (HTTPS Registration Rejected)"}
+                if reg_out.strip():
+                    return {"ok": False, "detail": f"Нода {asl_node_req} ещё не зарегистрирована в сети AllStarLink — проверьте Node Password и статус хотспота"}
+            return {
+                "ok": True,
+                "detail": f"Формат пароля ноды {asl_node_req} корректен — сохраните/включите хотспот для применения HTTPS-регистрации ASL3"
+            }
+
         _ctx = contextvars.copy_context()
-        return await asyncio.to_thread(_ctx.run, _check_asl)
+        return await asyncio.to_thread(_ctx.run, _check_asl_node_reg)
 
     # Special case: SVXReflector (TCP MsgProtoVer V2/V1 + HMAC-SHA1 Auth Challenge-Response + DNS SRV)
     if net_type == "svx":
@@ -7475,13 +7533,15 @@ async def get_allstar_nodes(q: str = "", limit: int = 50):
 
 @app.post("/api/allstar/nodes/sync")
 async def sync_allstar_nodes():
-    """Force refreshes AllStarLink database from http://allmondb.allstarlink.org/."""
+    """Refreshes AllStarLink database from https://allmondb.allstarlink.org/allmondb.php + stats/mapData (respecting 15m CDN cache)."""
     from allstar_directory import allstar_dir_mgr
     nodes = await allstar_dir_mgr.fetch_nodes(force=True)
     return {
         "status": "ok",
         "total": len(nodes),
         "last_sync": int(allstar_dir_mgr._last_loaded_ts),
+        "throttled": bool(getattr(allstar_dir_mgr, "_last_sync_throttled", False)),
+        "cooldown_sec": allstar_dir_mgr.get_sync_cooldown_remaining(),
         "source": allstar_dir_mgr._source
     }
 
@@ -7545,6 +7605,7 @@ async def _execute_asl_disconnect_flow(
 
     async with target_hs._asl_flow_lock:
         own_node = str(getattr(target_hs.config, "allstar_node", "1999") or "1999").strip()
+        asl_mode = str(getattr(target_hs.config, "allstar_mode", "node") or "node").strip().lower()
         from asl_container_manager import asl_container_mgr
         from dmr.homebrew import BMState
 
@@ -7557,22 +7618,26 @@ async def _execute_asl_disconnect_flow(
             }
             asyncio.run_coroutine_threadsafe(broadcast_user_json(uid, payload), loop)
 
-        res = await asyncio.to_thread(
-            asl_container_mgr.run_disconnect_procedure,
-            user_id=str(uid),
-            node_number=own_node,
-            target_node=disc_target,
-            show_status_banner=show_status_banner,
-            show_card_effects=show_card_effects,
-            step_cb=emit_step
-        )
+        adapter = getattr(target_hs, "client", None)
+        if asl_mode == "appauth" and adapter and hasattr(adapter, "disconnect_appauth_target"):
+            res = await adapter.disconnect_appauth_target(step_cb=emit_step, disc_node=disc_target)
+        else:
+            res = await asyncio.to_thread(
+                asl_container_mgr.run_disconnect_procedure,
+                user_id=str(uid),
+                node_number=own_node,
+                target_node=disc_target,
+                show_status_banner=show_status_banner,
+                show_card_effects=show_card_effects,
+                step_cb=emit_step
+            )
 
-        asl = getattr(target_hs, "allstar_client", None)
-        if asl and asl.is_connected and not asl_container_mgr.docker.is_available():
-            if disc_target in ("all", "*73", "*76", "0", ""):
-                asl.send_dtmf("*73")
-            else:
-                asl.send_dtmf(f"*1{disc_target}")
+            asl = getattr(target_hs, "allstar_client", None)
+            if asl and asl.is_connected and not asl_container_mgr.docker.is_available():
+                if disc_target in ("all", "*73", "*76", "0", ""):
+                    asl.send_dtmf("*73")
+                else:
+                    asl.send_dtmf(f"*1{disc_target}")
 
         is_all = disc_target in ("all", "*73", "*76", "0", "")
         if is_all:
@@ -7589,15 +7654,32 @@ async def _execute_asl_disconnect_flow(
                 target_hs.asl_online_count = len(target_hs.asl_links)
 
         if not target_hs.connected_node and not getattr(target_hs, "asl_links", None):
-            target_hs.status = BMState.DISCONNECTED
-            target_hs.detail = _tr("common.disconnected", user_id=uid, fallback="Disconnected")
-            await broadcast_user_json(uid, {
-                "type": "bm_status",
-                "hotspot_id": target_hs.config.id,
-                "status": "DISCONNECTED",
-                "detail": _tr("common.disconnected", user_id=uid, fallback="Disconnected"),
-                "user_id": uid
-            })
+            is_aa_standby = (
+                asl_mode == "appauth"
+                and adapter is not None
+                and getattr(adapter, "_appauth_standby_ready", False)
+                and not getattr(adapter, "_is_manual_disconnect", False)
+            )
+            if is_aa_standby:
+                target_hs.status = BMState.ONLINE
+                target_hs.detail = "AllStarLink (AppAuth)"
+                await broadcast_user_json(uid, {
+                    "type": "bm_status",
+                    "hotspot_id": target_hs.config.id,
+                    "status": "ONLINE",
+                    "detail": "AllStarLink (AppAuth)",
+                    "user_id": uid
+                })
+            else:
+                target_hs.status = BMState.DISCONNECTED
+                target_hs.detail = _tr("common.disconnected", user_id=uid, fallback="Disconnected")
+                await broadcast_user_json(uid, {
+                    "type": "bm_status",
+                    "hotspot_id": target_hs.config.id,
+                    "status": "DISCONNECTED",
+                    "detail": _tr("common.disconnected", user_id=uid, fallback="Disconnected"),
+                    "user_id": uid
+                })
 
         await broadcast_user_json(uid, {
             "type": "allstar_node_disconnected",
@@ -7809,6 +7891,7 @@ async def _execute_asl_connect_flow(
             return {"success": False, "reason": "superseded", "node": str(node).strip()}
 
         own_node = str(getattr(target_hs.config, "allstar_node", "1999") or "1999").strip()
+        asl_mode = str(getattr(target_hs.config, "allstar_mode", "node") or "node").strip().lower()
         from asl_container_manager import asl_container_mgr
         from dmr.homebrew import BMState
 
@@ -7823,89 +7906,136 @@ async def _execute_asl_connect_flow(
 
         node = str(node).strip()
         mode_clean = "*3" if (node in ("1999", "9999") or mode in ("*3", "perm", "transceive")) else "*2"
+        adapter = getattr(target_hs, "client", None)
 
-        # Шаг А: Сначала отключение старого ХН (Disconnect First) с жёсткой проверкой
-        await asyncio.to_thread(asl_container_mgr._invalidate_xnode_cache, str(uid), own_node)
-        current_links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(uid), own_node)
-        chan_state = await asyncio.to_thread(asl_container_mgr.get_iax_channel_state, str(uid), own_node, None, "")
-        has_existing = bool(current_links) or bool(getattr(target_hs, "connected_node", None)) or bool(chan_state.get("exists"))
-
-        if has_existing:
-            logger.info(f"[ASL-FLOW] Existing links/channels detected before connecting to {node}. Running disconnect flow first.")
-            disc_res = await asyncio.to_thread(
-                asl_container_mgr.run_disconnect_procedure,
-                user_id=str(uid),
-                node_number=own_node,
-                target_node="all",
-                show_status_banner=show_status_banner,
-                show_card_effects=show_card_effects,
-                step_cb=emit_step
-            )
-            target_hs.connected_node = ""
-            target_hs.is_asl_linked = False
-            target_hs.asl_links = []
-            target_hs.asl_online_count = 0
-
-            await asyncio.to_thread(asl_container_mgr._invalidate_xnode_cache, str(uid), own_node)
-            remaining_links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(uid), own_node)
-            if remaining_links:
-                await asyncio.to_thread(
-                    asl_container_mgr._emergency_unlink_all,
-                    str(uid),
-                    own_node,
-                    f"Force clearing lingering links before connect to #{node}",
-                    [str(l.get("node", "")) for l in remaining_links if l.get("node")],
-                )
-                await asyncio.sleep(0.25)
-                await asyncio.to_thread(asl_container_mgr._invalidate_xnode_cache, str(uid), own_node)
-                remaining_links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(uid), own_node)
-            if remaining_links:
-                logger.error(f"[ASL-ANTI-BRIDGE] Previous link failed to disconnect cleanly before #{node} (remaining={remaining_links}); aborting connect!")
+        # Ветка ASL002 AppAuth (безузловой режим без Docker-контейнера)
+        if asl_mode == "appauth" and adapter and hasattr(adapter, "connect_appauth_target"):
+            asl_cl = getattr(target_hs, "allstar_client", None)
+            cur_conn = str(getattr(target_hs, "connected_node", "") or "").strip()
+            # Мгновенное переключение *2 <-> *3 на уже активном узле без траты нового одноразового токена
+            if cur_conn == node and node not in ("1999", "9999") and asl_cl and asl_cl.state == "ACTIVE":
+                cur_links = list(getattr(target_hs, "asl_links", None) or [])
+                if cur_links:
+                    cur_links[0]["mode"] = mode_clean
+                    cur_links[0]["link_type"] = "TRX" if mode_clean == "*3" else "MON"
+                else:
+                    cur_links = [{"node": node, "mode": mode_clean, "direction": "OUT"}]
+                res = {"success": True, "node": node, "mode": mode_clean, "links": cur_links}
                 emit_step({
                     "proc": "connect",
-                    "state": "failed",
-                    "tone": "negative",
-                    "code": "disc_timeout",
+                    "state": "done",
+                    "tone": "positive",
+                    "code": "conn_ok",
                     "node": node,
                     "mode": mode_clean,
                     "show_status_banner": show_status_banner,
                     "show_card_effects": show_card_effects,
                 })
-                await broadcast_user_json(uid, {
-                    "type": "allstar_node_disconnected",
-                    "hotspot_id": target_hs.config.id,
-                    "node": node,
-                    "failed_node": node,
-                    "reason": "prev_disconnect_failed",
-                })
-                return {"success": False, "reason": "prev_disconnect_failed", "node": node}
+            else:
+                if cur_conn or (asl_cl and asl_cl.state in ("ACTIVE", "CONNECTING")):
+                    await adapter.disconnect_appauth_target(step_cb=emit_step, disc_node=cur_conn or "all")
+                    target_hs.connected_node = ""
+                    target_hs.is_asl_linked = False
+                    target_hs.asl_links = []
+                    target_hs.asl_online_count = 0
+                    await asyncio.sleep(0.35)
+                if getattr(target_hs, "_asl_flow_gen", 0) != my_flow_gen:
+                    return {"success": False, "reason": "superseded", "node": node}
+                target_hs._connecting_asl_node = node
+                target_hs._last_asl_node = node
+                if asl_cl:
+                    asl_cl._last_asl_node = node
+                try:
+                    res = await adapter.connect_appauth_target(
+                        target_node=node,
+                        mode=mode_clean,
+                        show_status_banner=show_status_banner,
+                        show_card_effects=show_card_effects,
+                        step_cb=emit_step,
+                    )
+                finally:
+                    target_hs._connecting_asl_node = ""
+        else:
+            # Штатная ветка собственного ASL3-контейнера: Disconnect First -> Verify 0 Links -> Connect Next
+            await asyncio.to_thread(asl_container_mgr._invalidate_xnode_cache, str(uid), own_node)
+            current_links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(uid), own_node)
+            chan_state = await asyncio.to_thread(asl_container_mgr.get_iax_channel_state, str(uid), own_node, None, "")
+            has_existing = bool(current_links) or bool(getattr(target_hs, "connected_node", None)) or bool(chan_state.get("exists"))
 
-            # Короткая пауза 550 мс, чтобы глаз пользователя зафиксировал завершение отключения старого ХН
-            await asyncio.sleep(0.55)
+            if has_existing:
+                logger.info(f"[ASL-FLOW] Existing links/channels detected before connecting to {node}. Running disconnect flow first.")
+                await asyncio.to_thread(
+                    asl_container_mgr.run_disconnect_procedure,
+                    user_id=str(uid),
+                    node_number=own_node,
+                    target_node="all",
+                    show_status_banner=show_status_banner,
+                    show_card_effects=show_card_effects,
+                    step_cb=emit_step
+                )
+                target_hs.connected_node = ""
+                target_hs.is_asl_linked = False
+                target_hs.asl_links = []
+                target_hs.asl_online_count = 0
 
-        if getattr(target_hs, "_asl_flow_gen", 0) != my_flow_gen:
-            return {"success": False, "reason": "superseded", "node": node}
+                await asyncio.to_thread(asl_container_mgr._invalidate_xnode_cache, str(uid), own_node)
+                remaining_links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(uid), own_node)
+                if remaining_links:
+                    await asyncio.to_thread(
+                        asl_container_mgr._emergency_unlink_all,
+                        str(uid),
+                        own_node,
+                        f"Force clearing lingering links before connect to #{node}",
+                        [str(l.get("node", "")) for l in remaining_links if l.get("node")],
+                    )
+                    await asyncio.sleep(0.25)
+                    await asyncio.to_thread(asl_container_mgr._invalidate_xnode_cache, str(uid), own_node)
+                    remaining_links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(uid), own_node)
+                if remaining_links:
+                    logger.error(f"[ASL-ANTI-BRIDGE] Previous link failed to disconnect cleanly before #{node} (remaining={remaining_links}); aborting connect!")
+                    emit_step({
+                        "proc": "connect",
+                        "state": "failed",
+                        "tone": "negative",
+                        "code": "disc_timeout",
+                        "node": node,
+                        "mode": mode_clean,
+                        "show_status_banner": show_status_banner,
+                        "show_card_effects": show_card_effects,
+                    })
+                    await broadcast_user_json(uid, {
+                        "type": "allstar_node_disconnected",
+                        "hotspot_id": target_hs.config.id,
+                        "node": node,
+                        "failed_node": node,
+                        "reason": "prev_disconnect_failed",
+                    })
+                    return {"success": False, "reason": "prev_disconnect_failed", "node": node}
 
-        # Шаг Б: Подключение нового ХН (Connect Next)
-        logger.info(f"[ASL-FLOW] Connecting to #{node} (mode {mode_clean}) on {own_node}")
-        target_hs._connecting_asl_node = node
-        target_hs._last_asl_node = node
-        asl_pre = getattr(target_hs, "allstar_client", None)
-        if asl_pre:
-            asl_pre._last_asl_node = node
-        try:
-            res = await asyncio.to_thread(
-                asl_container_mgr.run_connect_procedure,
-                user_id=str(uid),
-                node_number=own_node,
-                target_node=node,
-                mode=mode_clean,
-                show_status_banner=show_status_banner,
-                show_card_effects=show_card_effects,
-                step_cb=emit_step
-            )
-        finally:
-            target_hs._connecting_asl_node = ""
+                await asyncio.sleep(0.55)
+
+            if getattr(target_hs, "_asl_flow_gen", 0) != my_flow_gen:
+                return {"success": False, "reason": "superseded", "node": node}
+
+            logger.info(f"[ASL-FLOW] Connecting to #{node} (mode {mode_clean}) on {own_node}")
+            target_hs._connecting_asl_node = node
+            target_hs._last_asl_node = node
+            asl_pre = getattr(target_hs, "allstar_client", None)
+            if asl_pre:
+                asl_pre._last_asl_node = node
+            try:
+                res = await asyncio.to_thread(
+                    asl_container_mgr.run_connect_procedure,
+                    user_id=str(uid),
+                    node_number=own_node,
+                    target_node=node,
+                    mode=mode_clean,
+                    show_status_banner=show_status_banner,
+                    show_card_effects=show_card_effects,
+                    step_cb=emit_step
+                )
+            finally:
+                target_hs._connecting_asl_node = ""
 
         # Шаг В: Финализация состояния target_hs строго по факту res["success"]
         if res.get("success"):
@@ -7939,16 +8069,32 @@ async def _execute_asl_connect_flow(
             target_hs.is_asl_linked = False
             target_hs.asl_links = []
             target_hs.asl_online_count = 0
-            target_hs.status = BMState.DISCONNECTED
-            target_hs.detail = _tr("common.disconnected", user_id=uid, fallback="Disconnected")
-
-            await broadcast_user_json(uid, {
-                "type": "bm_status",
-                "hotspot_id": target_hs.config.id,
-                "status": "DISCONNECTED",
-                "detail": _tr("common.disconnected", user_id=uid, fallback="Disconnected"),
-                "user_id": uid
-            })
+            is_aa_standby = (
+                asl_mode == "appauth"
+                and adapter is not None
+                and getattr(adapter, "_appauth_standby_ready", False)
+                and not getattr(adapter, "_is_manual_disconnect", False)
+            )
+            if is_aa_standby:
+                target_hs.status = BMState.ONLINE
+                target_hs.detail = "AllStarLink (AppAuth)"
+                await broadcast_user_json(uid, {
+                    "type": "bm_status",
+                    "hotspot_id": target_hs.config.id,
+                    "status": "ONLINE",
+                    "detail": "AllStarLink (AppAuth)",
+                    "user_id": uid
+                })
+            else:
+                target_hs.status = BMState.DISCONNECTED
+                target_hs.detail = _tr("common.disconnected", user_id=uid, fallback="Disconnected")
+                await broadcast_user_json(uid, {
+                    "type": "bm_status",
+                    "hotspot_id": target_hs.config.id,
+                    "status": "DISCONNECTED",
+                    "detail": _tr("common.disconnected", user_id=uid, fallback="Disconnected"),
+                    "user_id": uid
+                })
             await broadcast_user_json(uid, {
                 "type": "allstar_node_disconnected",
                 "hotspot_id": target_hs.config.id,
@@ -8007,24 +8153,36 @@ async def api_allstar_connected(hotspot_id: str = "default", request: Request = 
     target_hs = (hotspot_manager.get_runtime(uid, hotspot_id) if hotspot_id else None) or hotspot_manager.get_active_runtime(uid)
     if not target_hs:
         return {"status": "ok", "connected_nodes": [], "links": [], "hub_nodes": [], "hub_info": None, "keyed_nodes": [], "online_count": 0, "rtt": 0, "jitter": 0}
-    own_node = str(getattr(target_hs.config, "allstar_node", "1999") or "1999").strip()
+    asl_mode = str(getattr(target_hs.config, "allstar_mode", "node") or "node").strip().lower()
+    own_node = "AppAuth" if asl_mode == "appauth" else str(getattr(target_hs.config, "allstar_node", "1999") or "1999").strip()
     links = []
     hub_nodes = []
     hub_info = None
     keyed_nodes = []
     established_nodes = []
     nodes = []
-    try:
-        from asl_container_manager import asl_container_mgr
-        topo = await asyncio.to_thread(asl_container_mgr.get_hub_topology, str(uid), own_node)
-        links = topo.get("links") or []
-        hub_nodes = topo.get("hub_nodes") or []
-        hub_info = topo.get("hub_info")
-        keyed_nodes = list(topo.get("keyed_nodes") or [])
-        established_nodes = [l["node"] for l in links if isinstance(l, dict) and "node" in l and not l.get("connecting")] if links else []
-        nodes = [l["node"] for l in links if isinstance(l, dict) and "node" in l]
-    except Exception as e:
-        logger.warning(f"[ALLSTAR] Error querying links for node {own_node}: {e}")
+    if asl_mode == "appauth":
+        asl_cl_chk = getattr(target_hs, "allstar_client", None)
+        adapter_chk = getattr(target_hs, "client", None)
+        parrot_on = bool(adapter_chk and getattr(adapter_chk, "_appauth_parrot_active", False))
+        if (asl_cl_chk and asl_cl_chk.state == "ACTIVE") or parrot_on:
+            links = list(getattr(target_hs, "asl_links", None) or [])
+            hub_nodes = list(getattr(target_hs, "asl_hub_nodes", None) or links)
+            hub_info = links[0] if links else None
+            established_nodes = [l["node"] for l in links if isinstance(l, dict) and "node" in l]
+            nodes = list(established_nodes)
+    else:
+        try:
+            from asl_container_manager import asl_container_mgr
+            topo = await asyncio.to_thread(asl_container_mgr.get_hub_topology, str(uid), own_node)
+            links = topo.get("links") or []
+            hub_nodes = topo.get("hub_nodes") or []
+            hub_info = topo.get("hub_info")
+            keyed_nodes = list(topo.get("keyed_nodes") or [])
+            established_nodes = [l["node"] for l in links if isinstance(l, dict) and "node" in l and not l.get("connecting")] if links else []
+            nodes = [l["node"] for l in links if isinstance(l, dict) and "node" in l]
+        except Exception as e:
+            logger.warning(f"[ALLSTAR] Error querying links for node {own_node}: {e}")
 
     prev_hub_nodes = getattr(target_hs, "asl_hub_nodes", None) or []
     prev_conn_node = str(getattr(target_hs, "connected_node", "") or "").strip()
@@ -8039,7 +8197,11 @@ async def api_allstar_connected(hotspot_id: str = "default", request: Request = 
     target_hs.asl_hub_nodes = hub_nodes if established_nodes else []
 
     asl_client = getattr(target_hs, "allstar_client", None)
-    is_client_connected = bool(asl_client and asl_client.is_connected)
+    adapter_obj = getattr(target_hs, "client", None)
+    is_client_connected = bool(
+        (adapter_obj and getattr(adapter_obj, "is_connected", False))
+        or (asl_client and asl_client.is_connected)
+    )
     from dmr.homebrew import BMState
 
     if established_nodes:
@@ -8059,13 +8221,14 @@ async def api_allstar_connected(hotspot_id: str = "default", request: Request = 
         target_hs.connected_node = ""
         target_hs.is_asl_linked = False
         if is_client_connected and getattr(target_hs, "status", None) != BMState.ONLINE:
+            idle_detail = "AllStarLink (AppAuth)" if asl_mode == "appauth" else f"AllStarLink (Node {own_node})"
             target_hs.status = BMState.ONLINE
-            target_hs.detail = f"AllStarLink (Node {own_node})"
+            target_hs.detail = idle_detail
             hotspot_manager._notify_async({
                 "type": "bm_status",
                 "hotspot_id": target_hs.config.id,
                 "status": "ONLINE",
-                "detail": f"AllStarLink (Node {own_node})",
+                "detail": idle_detail,
                 "user_id": uid
             }, user_id=uid)
 
@@ -8081,31 +8244,36 @@ async def api_allstar_connected(hotspot_id: str = "default", request: Request = 
         target_node = links[0].get("node")
 
     if target_node:
-        def _resolve_node_rtt_sync(u_str: str, own_n: str, tgt_n: str, is_rx_now: bool):
-            loc_rtt = 0.0
-            loc_jit = 0.0
-            try:
-                from asl_container_manager import asl_container_mgr
-                netstats = asl_container_mgr.get_node_netstats(u_str, own_n)
-                node_stat = netstats.get(str(tgt_n))
-                if node_stat and node_stat.get("rtt"):
-                    loc_rtt = float(node_stat["rtt"])
-                    loc_jit = float(node_stat.get("jitter", 0.0))
-                elif not is_rx_now:
-                    target_ip = (node_stat.get("ip") if node_stat else None) or asl_container_mgr.lookup_node_ip(u_str, own_n, str(tgt_n))
-                    if target_ip:
-                        from ping import measure_host_ping_and_loss
-                        p_rtt, _ = measure_host_ping_and_loss(target_ip, 1, 0.25)
-                        if p_rtt:
-                            loc_rtt = float(p_rtt)
-            except Exception:
-                pass
-            return loc_rtt, loc_jit
+        if asl_mode == "appauth":
+            if asl_client:
+                rtt = float(getattr(asl_client, "current_rtt_ms", 0.0) or 0.0)
+                jitter = float(getattr(asl_client, "current_jitter_ms", 0.0) or 0.0)
+        else:
+            def _resolve_node_rtt_sync(u_str: str, own_n: str, tgt_n: str, is_rx_now: bool):
+                loc_rtt = 0.0
+                loc_jit = 0.0
+                try:
+                    from asl_container_manager import asl_container_mgr
+                    netstats = asl_container_mgr.get_node_netstats(u_str, own_n)
+                    node_stat = netstats.get(str(tgt_n))
+                    if node_stat and node_stat.get("rtt"):
+                        loc_rtt = float(node_stat["rtt"])
+                        loc_jit = float(node_stat.get("jitter", 0.0))
+                    elif not is_rx_now and str(tgt_n).isdigit():
+                        target_ip = (node_stat.get("ip") if node_stat else None) or asl_container_mgr.lookup_node_ip(u_str, own_n, str(tgt_n))
+                        if target_ip:
+                            from ping import measure_host_ping_and_loss
+                            p_rtt, _ = measure_host_ping_and_loss(target_ip, 1, 0.25)
+                            if p_rtt:
+                                loc_rtt = float(p_rtt)
+                except Exception:
+                    pass
+                return loc_rtt, loc_jit
 
-        is_rx_active = bool(asl_client and getattr(asl_client, "is_rx", False))
-        rtt, jitter = await asyncio.to_thread(
-            _resolve_node_rtt_sync, str(uid), own_node, str(target_node), is_rx_active
-        )
+            is_rx_active = bool(asl_client and getattr(asl_client, "is_rx", False))
+            rtt, jitter = await asyncio.to_thread(
+                _resolve_node_rtt_sync, str(uid), own_node, str(target_node), is_rx_active
+            )
 
     if rtt == 0.0 and hasattr(bm_ping_service, "cached_pings"):
         cached = bm_ping_service.cached_pings.get(target_hs.config.id)
@@ -10890,11 +11058,23 @@ async def api_recording_tts_translate(rec_id: str, req: RecordingTtsTranslateReq
             "recording_id": rec["id"]
         }
 
+    eff_rec_api_key = (req.api_key or "").strip() or None
+    if (user and user.get("is_demo")) or (eff_rec_api_key and "•" in eff_rec_api_key):
+        eff_rec_api_key = None
+    elif req_engine == "gemini" and (transcriber_service.api_keys or transcriber_service.api_key):
+        eff_rec_api_key = None
+    elif req_engine == "groq" and (
+        transcriber_service.groq_api_keys
+        or transcriber_service.groq_api_key
+        or (eff_rec_api_key and eff_rec_api_key in (transcriber_service.api_keys or []))
+    ):
+        eff_rec_api_key = None
+
     wav_bytes, err = await transcriber_service.synthesize_speech(
         text=text,
         model=req.model,
         voice=req.voice,
-        api_key=req.api_key,
+        api_key=eff_rec_api_key,
         target_lang=target_lang,
         engine=req_engine,
         speed=req.speed or 1.0,
@@ -11398,7 +11578,7 @@ async def api_batch_transcribe_calls(payload: dict, request: Request):
     user = _get_user_from_request(request)
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    if not transcriber_service.api_key:
+    if transcriber_service.transcriber_engine != "rumble" and not transcriber_service.get_all_keys():
         return JSONResponse({"status": "error", "detail": _tr("transcriber.no_gemini_key_settings", fallback="Gemini API key is not configured in transcription settings")}, status_code=400)
 
     call_ids = payload.get("call_ids", [])
@@ -11737,7 +11917,13 @@ def _write_pcm16_wav(filepath: Path, pcm_bytes: bytes, sample_rate: int = 8000) 
     return str(filepath)
 
 
-def _resolve_parrot_tx_dsp(user_id: int, network: str, hid: Optional[str], client_settings: Optional[dict]) -> Tuple[Any, dict]:
+def _resolve_parrot_tx_dsp(
+    user_id: int,
+    network: str,
+    hid: Optional[str],
+    client_settings: Optional[dict],
+    preview_tx_dsp: Optional[dict] = None,
+) -> Tuple[Any, dict]:
     """Builds an isolated ServerTxDsp clone calibrated for the requested Parrot network (dmr/allstar)."""
     is_asl = (str(network or "dmr").strip().lower() == "allstar")
     rt = hotspot_manager.get_runtime(user_id, hid) if hid else None
@@ -11782,6 +11968,18 @@ def _resolve_parrot_tx_dsp(user_id: int, network: str, hid: Optional[str], clien
                 mic_gain=float(atx["mic_gain"]) if "mic_gain" in atx else None,
                 dsp_agc=bool(atx["dsp_agc"]) if "dsp_agc" in atx else None,
                 agc_profile=str(atx["agc_profile"]) if "agc_profile" in atx else None,
+            )
+
+        if isinstance(preview_tx_dsp, dict) and preview_tx_dsp:
+            tx_dsp.set_settings(
+                hpf_enabled=bool(preview_tx_dsp["hpf_enabled"]) if "hpf_enabled" in preview_tx_dsp else None,
+                presence_boost=float(preview_tx_dsp["presence_boost"]) if "presence_boost" in preview_tx_dsp else None,
+                eq_low=float(preview_tx_dsp["eq_low"]) if "eq_low" in preview_tx_dsp else None,
+                eq_mid=float(preview_tx_dsp["eq_mid"]) if "eq_mid" in preview_tx_dsp else None,
+                eq_high=float(preview_tx_dsp["eq_high"]) if "eq_high" in preview_tx_dsp else None,
+                mic_gain=float(preview_tx_dsp["mic_gain"]) if "mic_gain" in preview_tx_dsp else None,
+                dsp_agc=bool(preview_tx_dsp["dsp_agc"]) if "dsp_agc" in preview_tx_dsp else None,
+                agc_profile=str(preview_tx_dsp["agc_profile"]) if "agc_profile" in preview_tx_dsp else None,
             )
     except Exception as e:
         logger.warning(f"[PARROT_DIAG] Could not build isolated ServerTxDsp: {e}")
@@ -11900,7 +12098,6 @@ def _process_dmr_parrot_audio(pcm_data: bytes, target_hs_or_dsp: Any = None) -> 
     enc = None
     dec = None
     try:
-        import ctypes
         from dmr.vocoder_encoder import DMRVocoderEncoder
         from dmr.vocoder import DMRVocoderDecoder
         enc = DMRVocoderEncoder()
@@ -11920,15 +12117,8 @@ def _process_dmr_parrot_audio(pcm_data: bytes, target_hs_or_dsp: Any = None) -> 
 
             frames = enc.encode_60ms_superframe(part)
             if frames and len(frames) == 3:
-                for raw9 in frames:
-                    c_buf = (ctypes.c_uint8 * 9).from_buffer_copy(raw9)
-                    dec.lib.mbe_neo_decode_72(
-                        dec._slots[1],
-                        c_buf,
-                        dec._out160,
-                        ctypes.byref(dec._meta_c)
-                    )
-                    out_pcm.extend(bytes(dec._out160))
+                decoded_pcm = dec.decode_ambe72_frames(frames, slot=1)
+                out_pcm.extend(decoded_pcm if len(decoded_pcm) == chunk_bytes else part)
             else:
                 out_pcm.extend(part)
 
@@ -11976,7 +12166,7 @@ def _process_analog_parrot_audio(pcm_data: bytes, target_hs_or_dsp: Any = None) 
         return dsp_pcm, dsp_pcm
 
 
-async def _run_parrot_playback(websocket, client_id: str, pcm_data: bytes, network: str, user_id: int = 1, hid: str = None, user_login: str = ""):
+async def _run_parrot_playback(websocket, client_id: str, pcm_data: bytes, network: str, user_id: int = 1, hid: str = None, user_login: str = "", preview_tx_dsp: Optional[dict] = None):
     """Streams decoded audio frames back to the client and persists 3-stage diagnostic WAV bundle."""
     try:
         await asyncio.sleep(0.40)  # Natural turnaround pause
@@ -11999,7 +12189,7 @@ async def _run_parrot_playback(websocket, client_id: str, pcm_data: bytes, netwo
         except Exception as e:
             logger.warning(f"[PARROT_DIAG] Could not load user client_settings: {e}")
 
-        tx_dsp, hs_meta = _resolve_parrot_tx_dsp(user_id, network, hid, client_settings)
+        tx_dsp, hs_meta = _resolve_parrot_tx_dsp(user_id, network, hid, client_settings, preview_tx_dsp=preview_tx_dsp)
         tx_dsp_settings = tx_dsp.get_settings() if hasattr(tx_dsp, "get_settings") else {}
 
         if str(network or "dmr").strip().lower() == "dmr":
@@ -12493,12 +12683,14 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                 if msg_type == "parrot_test_start":
                     if ws_is_demo:
                         continue
+                    raw_preview_dsp = data.get("preview_tx_dsp")
                     active_parrot_sessions[client_id] = {
                         "recording": True,
                         "buffer": bytearray(),
                         "network": data.get("network", "dmr"),
                         "hotspot_id": data.get("hotspot_id"),
                         "user_id": ws_user_id,
+                        "preview_tx_dsp": raw_preview_dsp if isinstance(raw_preview_dsp, dict) else None,
                         "task": None
                     }
                     await websocket.send_text(json.dumps({
@@ -12514,7 +12706,19 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                         net = sess.get("network", "dmr")
                         uid = sess.get("user_id", ws_user_id)
                         hid = sess.get("hotspot_id")
-                        sess["task"] = asyncio.create_task(_run_parrot_playback(websocket, client_id, pcm_bytes, net, uid, hid, ws_login))
+                        preview_dsp = sess.get("preview_tx_dsp")
+                        sess["task"] = asyncio.create_task(
+                            _run_parrot_playback(
+                                websocket,
+                                client_id,
+                                pcm_bytes,
+                                net,
+                                uid,
+                                hid,
+                                ws_login,
+                                preview_tx_dsp=preview_dsp,
+                            )
+                        )
                     continue
                 elif msg_type == "parrot_test_cancel":
                     sess = active_parrot_sessions.pop(client_id, None)
@@ -13057,6 +13261,7 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                     enh = bool(data.get("spectral_enh", True))
                     high_band_gain_db = max(0.0, min(6.0, float(data.get("high_band_gain_db", 0.5))))
                     unvoiced_gain_db = max(-4.0, min(4.0, float(data.get("unvoiced_gain_db", -1.5))))
+                    preview_only = bool(data.get("preview_only", False))
                     user_rts = hotspot_manager.get_user_runtimes(ws_user_id)
                     for rt in user_rts.values():
                         if hasattr(rt, "vocoder") and hasattr(rt.vocoder, "set_settings"):
@@ -13065,7 +13270,7 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                                 high_band_gain_db=high_band_gain_db,
                                 unvoiced_gain_db=unvoiced_gain_db
                             )
-                    if not ws_is_demo:
+                    if not ws_is_demo and not preview_only:
                         if not hasattr(user_settings, "client_settings") or user_settings.client_settings is None:
                             user_settings.client_settings = {}
                         ambe_upd = {
@@ -13082,7 +13287,7 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                         if ws_user_id == 1:
                             save_app_settings(user_settings)
                     logger.info(
-                        f"[VOCODER] Applied & saved AMBE+2 settings (user {ws_login}): enh={enh}, "
+                        f"[VOCODER] {'Previewed' if preview_only else 'Applied & saved'} AMBE+2 settings (user {ws_login}): enh={enh}, "
                         f"high_band={high_band_gain_db} dB, unvoiced={unvoiced_gain_db} dB"
                     )
 
@@ -13431,7 +13636,10 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                                     else:
                                         target_hs._asl_kp_buf = (getattr(target_hs, "_asl_kp_buf", "") + cmd_up)[-12:]
                                     target_hs._asl_kp_ts = now_kp
-                                    if getattr(target_hs, "_asl_kp_buf", "").startswith("*"):
+                                    if (
+                                        getattr(target_hs, "_asl_kp_buf", "").startswith("*")
+                                        and str(getattr(target_hs.config, "allstar_mode", "node") or "node").strip().lower() != "appauth"
+                                    ):
                                         async def _verify_single_link_after_kp(u_id=ws_user_id, hs_obj=target_hs):
                                             from asl_container_manager import asl_container_mgr
                                             own_n_kp = str(getattr(hs_obj.config, "allstar_node", "1999") or "1999").strip()
@@ -13482,9 +13690,13 @@ async def websocket_radio_endpoint(websocket: WebSocket):
                             ))
                             continue
 
-                        own_node = str(getattr(target_hs.config, "allstar_node", "1999") or "1999").strip()
-                        from asl_container_manager import asl_container_mgr
-                        links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(ws_user_id), own_node)
+                        asl_mode_m = str(getattr(target_hs.config, "allstar_mode", "node") or "node").strip().lower()
+                        if asl_mode_m == "appauth":
+                            links = list(getattr(target_hs, "asl_links", None) or [])
+                        else:
+                            own_node = str(getattr(target_hs.config, "allstar_node", "1999") or "1999").strip()
+                            from asl_container_manager import asl_container_mgr
+                            links = await asyncio.to_thread(asl_container_mgr.get_connected_links, str(ws_user_id), own_node)
                         has_tx_node = any(lk.get("mode") in ("*3", "tx", "transceive") for lk in (links or []))
                         if not has_tx_node and getattr(target_hs, "connected_node", None) == "1999":
                             has_tx_node = True

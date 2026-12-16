@@ -15,9 +15,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None
 
 logging.basicConfig(
     level=logging.INFO,
@@ -30,7 +35,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 PROXDMR_HOST = os.environ.get("PROXDMR_HOST", "proxdmr")
 PROXDMR_PORT = int(os.environ.get("PROXDMR_PORT", "8266"))
 SERVER_LABEL = os.environ.get("SERVER_LABEL") or socket.gethostname()
-WATCHDOG_VERSION = "1.0"
+WATCHDOG_VERSION = "1.1"
 
 TICK_SEC = 5
 STATUS_INTERVAL_SEC = 15
@@ -296,6 +301,38 @@ class Watchdog:
         except Exception as e:
             logger.warning(f"Failed to write watchdog_status.json: {e}")
 
+    def get_alert_now(self) -> datetime:
+        mode = str(self.cfg.get("time_mode", "UTC") or "UTC").strip().upper()
+        if mode == "LOC":
+            tz_name = str(self.cfg.get("local_tz", "") or "").strip()
+            if tz_name and ZoneInfo is not None:
+                try:
+                    return datetime.now(ZoneInfo(tz_name))
+                except Exception:
+                    pass
+            raw_off = self.cfg.get("local_utc_offset_min")
+            if raw_off not in (None, ""):
+                try:
+                    off_min = int(raw_off)
+                    if -720 <= off_min <= 840:
+                        return datetime.now(timezone(timedelta(minutes=off_min)))
+                except (ValueError, TypeError):
+                    pass
+            return datetime.now().astimezone()
+        return datetime.now(timezone.utc)
+
+    def format_alert_timestamp(self) -> str:
+        mode = str(self.cfg.get("time_mode", "UTC") or "UTC").strip().upper()
+        now_dt = self.get_alert_now()
+        if mode == "LOC":
+            off = now_dt.utcoffset() or timedelta(0)
+            total_min = int(off.total_seconds() // 60)
+            sign = "+" if total_min >= 0 else "-"
+            abs_min = abs(total_min)
+            hh, mm = divmod(abs_min, 60)
+            return f"{now_dt.strftime('%Y-%m-%d %H:%M:%S')} LOC ({sign}{hh:02d}:{mm:02d})"
+        return now_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
     def is_in_silence_hours(self) -> bool:
         sh = self.cfg.get("silence_hours") or {}
         if not sh.get("enabled"):
@@ -305,7 +342,7 @@ class Watchdog:
             end_s = sh.get("end", "07:00")
             sh_start = datetime.strptime(start_s, "%H:%M").time()
             sh_end = datetime.strptime(end_s, "%H:%M").time()
-            now_time = datetime.now(timezone.utc).time()
+            now_time = self.get_alert_now().time()
             if sh_start <= sh_end:
                 return sh_start <= now_time <= sh_end
             else:
@@ -442,12 +479,12 @@ class Watchdog:
         except Exception:
             body_text = body_tmpl
 
-        utc_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        ts_str = self.format_alert_timestamp()
         srv_prefix, _ = self.get_server_header()
         message = (
             f"<b>{srv_prefix} {title_tmpl}</b>\n\n"
             f"{body_text}\n\n"
-            f"<i>⏱ {utc_time}</i>"
+            f"<i>⏱ {ts_str}</i>"
         )
 
         ok, err = self.send_telegram(message)
@@ -489,7 +526,7 @@ class Watchdog:
                 lang_dict = MESSAGES.get(lang) or MESSAGES["ru"]
                 title = lang_dict["test_title"]
                 body = lang_dict["test_body"]
-                utc_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                ts_str = self.format_alert_timestamp()
 
                 srv_prefix, effective_label = self.get_server_header()
                 msg = (
@@ -498,7 +535,7 @@ class Watchdog:
                     f"• Watchdog: <code>v{WATCHDOG_VERSION}</code>\n"
                     f"• Host: <code>{effective_label}</code>\n"
                     f"• Mode: <code>Watchdog Container</code>\n\n"
-                    f"<i>⏱ {utc_time}</i>"
+                    f"<i>⏱ {ts_str}</i>"
                 )
                 ok, err = self.send_telegram(msg)
                 self.last_test_result = {
@@ -643,9 +680,17 @@ class Watchdog:
             if cmem_pct >= cmem_thresh:
                 self.format_and_send("cmem_high", rss=rss, pct=round(cmem_pct, 1), limit=limit)
 
-        if hb_fresh and hb_data.get("leak_suspected"):
-            growth = hb_data.get("leak_growth_mb", 0.0)
-            self.format_and_send("leak_suspected", growth=growth, rss=rss)
+        if hb_fresh:
+            try:
+                growth = float(hb_data.get("leak_growth_mb", 0.0) or 0.0)
+            except (ValueError, TypeError):
+                growth = 0.0
+            try:
+                leak_thresh = max(50.0, float(thresholds.get("leak_mb_per_hour", 300)))
+            except (ValueError, TypeError):
+                leak_thresh = 300.0
+            if growth >= leak_thresh:
+                self.format_and_send("leak_suspected", growth=growth, rss=rss)
 
         # Host resource metrics
         h_metrics = self.read_host_metrics()

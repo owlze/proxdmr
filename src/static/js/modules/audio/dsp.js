@@ -256,25 +256,203 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       }
     };
 
+    let _rxModalOpen = false;
+    let _rxSnapshot = null;
+    let _rxDraft = null;
+
+    function cloneRxPreset(obj) {
+      const defGains = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_SPEECH_EQ : DEFAULT_SPEECH_EQ;
+      const copy = Object.assign({}, obj || {});
+      copy.eq10Gains = Array.isArray(copy.eq10Gains) && copy.eq10Gains.length === 10
+        ? copy.eq10Gains.slice()
+        : defGains.slice();
+      return copy;
+    }
+
+    function readRxControlsState() {
+      const defGains = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_SPEECH_EQ : DEFAULT_SPEECH_EQ;
+      const currentGains = [];
+      for (let i = 0; i < 10; i++) {
+        const slider = document.getElementById(`eqSlider_${i}`);
+        currentGains.push(slider ? parseInt(slider.value, 10) : defGains[i]);
+      }
+      return {
+        eq10Enable: chkEq10Enable ? chkEq10Enable.checked : (_currentAudioRxNet !== "allstar"),
+        eq10Linked: chkEq10Linked ? chkEq10Linked.checked : true,
+        eq10Gains: currentGains,
+        agcEnable: chkAgcEnable ? chkAgcEnable.checked : true,
+        agcDepth: sliderAgcDepth ? parseInt(sliderAgcDepth.value, 10) : 18,
+        agcGain: sliderAgcGain ? parseInt(sliderAgcGain.value, 10) : 35,
+        limiterEnable: chkLimiterEnable ? chkLimiterEnable.checked : true,
+        jitterBuffer: sliderJitterBuffer ? parseInt(sliderJitterBuffer.value, 10) : (_currentAudioRxNet === "allstar" ? 240 : 180),
+        boostPct: inputRxBoostDb ? clampRxBoostDb(inputRxBoostDb.value) : 50
+      };
+    }
+
+    function applyRxDataToControlsAndPlayer(data, persistStorage = false) {
+      // 10-Band EQ
+      const eqEnabled = data.eq10Enable !== undefined ? Boolean(data.eq10Enable) : (_currentAudioRxNet !== "allstar");
+      if (chkEq10Enable) chkEq10Enable.checked = eqEnabled;
+      if (chkEq10Linked) chkEq10Linked.checked = data.eq10Linked !== undefined ? Boolean(data.eq10Linked) : true;
+      const defGains = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_SPEECH_EQ : DEFAULT_SPEECH_EQ;
+      const gains = Array.isArray(data.eq10Gains) && data.eq10Gains.length === 10 ? data.eq10Gains : defGains;
+      for (let i = 0; i < 10; i++) {
+        const slider = document.getElementById(`eqSlider_${i}`);
+        if (slider) {
+          slider.value = gains[i];
+          _prevEqSliderVals[i] = gains[i];
+        }
+      }
+
+      // AGC
+      if (chkAgcEnable) chkAgcEnable.checked = data.agcEnable !== undefined ? Boolean(data.agcEnable) : true;
+      if (sliderAgcDepth) sliderAgcDepth.value = data.agcDepth !== undefined ? data.agcDepth : 18;
+      if (sliderAgcGain) sliderAgcGain.value = data.agcGain !== undefined ? data.agcGain : 35;
+
+      // Limiter
+      const limEn = data.limiterEnable !== undefined ? Boolean(data.limiterEnable) : true;
+      if (chkLimiterEnable) chkLimiterEnable.checked = limEn;
+      if (window.audioPlayer) {
+        const curNet = _currentAudioRxNet === "allstar" ? "allstar" : "dmr";
+        if (window.audioPlayer.dspProfiles && window.audioPlayer.dspProfiles[curNet]) {
+          window.audioPlayer.dspProfiles[curNet].limiterEnabled = limEn;
+        }
+        if ((!window.audioPlayer.activeProfileNet || window.audioPlayer.activeProfileNet === curNet) && typeof window.audioPlayer.setLimiterEnabled === "function") {
+          window.audioPlayer.setLimiterEnabled(limEn);
+        }
+      }
+
+      // Jitter
+      const jBuf = data.jitterBuffer !== undefined ? data.jitterBuffer : (_currentAudioRxNet === "allstar" ? 240 : 180);
+      updateJitterUI(jBuf, persistStorage);
+
+      // Boost (1..100%, default 50%)
+      const storedBoost = localStorage.getItem("proxdmr_rx_boost_pct");
+      const bPct = data.boostPct !== undefined
+        ? clampRxBoostDb(data.boostPct)
+        : (storedBoost !== null ? clampRxBoostDb(storedBoost) : 50);
+      if (inputRxBoostDb) inputRxBoostDb.value = bPct;
+      if (persistStorage) {
+        localStorage.setItem("proxdmr_rx_boost_pct", bPct.toString());
+      }
+      if (window.audioPlayer && typeof window.audioPlayer.setRxBoostDb === "function") {
+        window.audioPlayer.setRxBoostDb(bPct);
+      }
+
+      updateEqLabelsAndAudio();
+      updateAgcUI();
+    }
+
+    function beginRxDraftSession() {
+      const defs = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_RX_PRESETS : DEFAULT_PRESETS;
+      const storedActive = localStorage.getItem(getPresetStorageKey("active")) || "1";
+      const startActiveId = defs[storedActive] ? storedActive : "1";
+      const presetsSnap = {};
+      const presetsDraft = {};
+      ["1", "2", "3"].forEach((pid) => {
+        const pData = cloneRxPreset(getAudioRxPresetData(pid, false));
+        presetsSnap[pid] = cloneRxPreset(pData);
+        presetsDraft[pid] = cloneRxPreset(pData);
+      });
+      _rxSnapshot = {
+        net: _currentAudioRxNet,
+        activePresetId: startActiveId,
+        presets: presetsSnap,
+        activeData: cloneRxPreset(presetsSnap[startActiveId])
+      };
+      _rxDraft = {
+        activePresetId: startActiveId,
+        presets: presetsDraft,
+        dirtyPresets: {}
+      };
+      activeAudioRxPresetId = startActiveId;
+      applyRxDataToControlsAndPlayer(_rxDraft.presets[activeAudioRxPresetId], false);
+      updateAudioRxPresetUI();
+    }
+
+    function saveCurrentControlsToRxDraft(targetId = null) {
+      if (!_rxDraft) return;
+      const pid = String(targetId || activeAudioRxPresetId || "1");
+      _rxDraft.activePresetId = pid;
+      _rxDraft.presets[pid] = cloneRxPreset(readRxControlsState());
+      _rxDraft.dirtyPresets[pid] = true;
+    }
+
+    function _syncFlatAgcFlag(enabled) {
+      if (_currentAudioRxNet === "allstar") return;
+      const valStr = enabled ? "true" : "false";
+      localStorage.setItem("proxdmr_agc", valStr);
+      localStorage.setItem("proxdmr_agc_default", valStr);
+      document.querySelectorAll(".agc-toggle").forEach(chk => { chk.checked = Boolean(enabled); });
+      const mainAgcChk = document.getElementById("agcToggle");
+      if (mainAgcChk) mainAgcChk.checked = Boolean(enabled);
+    }
+
+    function commitRxDraft() {
+      if (_rxDraft) {
+        saveCurrentControlsToRxDraft(activeAudioRxPresetId);
+        const curData = _rxDraft.presets[activeAudioRxPresetId] || readRxControlsState();
+        ["1", "2", "3"].forEach((pid) => {
+          if (_rxDraft.dirtyPresets[pid] || pid === activeAudioRxPresetId) {
+            localStorage.setItem(getPresetStorageKey("preset", pid), JSON.stringify(_rxDraft.presets[pid]));
+          }
+        });
+        localStorage.setItem(getPresetStorageKey("active"), activeAudioRxPresetId);
+        const jitterKey = _currentAudioRxNet === "allstar" ? "proxdmr_asl_jitter_buffer_ms" : "proxdmr_jitter_buffer_ms";
+        localStorage.setItem(jitterKey, String(curData.jitterBuffer));
+        localStorage.setItem("proxdmr_rx_boost_pct", String(clampRxBoostDb(curData.boostPct)));
+        _syncFlatAgcFlag(curData.agcEnable !== false);
+      } else {
+        autoSaveCurrentState(true);
+      }
+      _rxModalOpen = false;
+      _rxSnapshot = null;
+      _rxDraft = null;
+      updateAudioRxPresetUI();
+      _scheduleSyncClientSettings(0);
+    }
+
+    function rollbackRxDraft() {
+      const snap = _rxSnapshot;
+      _rxModalOpen = false;
+      _rxSnapshot = null;
+      _rxDraft = null;
+      if (!snap) return;
+      _currentAudioRxNet = snap.net;
+      activeAudioRxPresetId = snap.activePresetId;
+      applyRxDataToControlsAndPlayer(snap.activeData, false);
+      updateAudioRxPresetUI();
+    }
+
     function openModal() {
       if (audioRxModal) {
         if (typeof window.closePrimaryModals === "function") {
           window.closePrimaryModals("audioRxModal");
         }
+        _rxModalOpen = true;
         audioRxModal.style.display = "flex";
         audioRxModal.classList.add("active");
         _pushNavState("modal", "audioRxModal");
       }
     }
 
-    function closeModal() {
+    function closeModal(committed = false, fromPopstate = false) {
       if (audioRxModal && (audioRxModal.classList.contains("active") || audioRxModal.style.display === "flex")) {
+        if (!committed && _rxModalOpen) {
+          rollbackRxDraft();
+        } else {
+          _rxModalOpen = false;
+          _rxSnapshot = null;
+          _rxDraft = null;
+        }
         audioRxModal.classList.remove("active");
         audioRxModal.style.display = "";
-        _notifyNavClosed();
+        if (!fromPopstate) {
+          _notifyNavClosed();
+        }
       }
     }
-    window.closeAudioRxModal = closeModal;
+    window.closeAudioRxModal = (fromPopstate = false) => closeModal(false, Boolean(fromPopstate));
 
     document.addEventListener("click", (e) => {
       const trigger = e.target.closest(".btn-audio-rx-trigger") || (e.target.id === "btnAudioRxMain" ? e.target : null);
@@ -294,8 +472,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
           const titleDef = isAsl ? "Audio RX Settings (Analog)" : "Audio RX Settings";
           modalTitle.textContent = window.t ? window.t(titleKey, {}, titleDef) : titleDef;
         }
-        const curPres = localStorage.getItem(getPresetStorageKey("active")) || "1";
-        applyAudioRxPreset(curPres, true);
+        beginRxDraftSession();
         openModal();
       }
     });
@@ -303,24 +480,17 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     const bottomSaveRxBtn = document.getElementById("btnCloseAudioRxBottom");
     if (bottomSaveRxBtn) {
       bottomSaveRxBtn.addEventListener("click", () => {
-        autoSaveCurrentState();
-        _scheduleSyncClientSettings(0);
-        closeModal();
+        commitRxDraft();
+        closeModal(true, false);
       });
     }
     if (closeBtn) closeBtn.addEventListener("click", () => {
-      closeModal();
-      if (typeof window.flushPendingClientSettingsSync === "function") {
-        window.flushPendingClientSettingsSync();
-      }
+      closeModal(false, false);
     });
     if (audioRxModal) {
       audioRxModal.addEventListener("click", (e) => {
         if (e.target === audioRxModal) {
-          closeModal();
-          if (typeof window.flushPendingClientSettingsSync === "function") {
-            window.flushPendingClientSettingsSync();
-          }
+          closeModal(false, false);
         }
       });
     }
@@ -396,7 +566,9 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
 
       updateEqLabelsAndAudio();
       autoSaveCurrentState();
-      _scheduleSyncClientSettings(immediate ? 0 : 200);
+      if (!_rxModalOpen) {
+        _scheduleSyncClientSettings(immediate ? 0 : 200);
+      }
     }
 
     for (let i = 0; i < 10; i++) {
@@ -411,14 +583,14 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       chkEq10Enable.addEventListener("change", () => {
         updateEqLabelsAndAudio();
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(0);
+        if (!_rxModalOpen) _scheduleSyncClientSettings(0);
       });
     }
 
     if (chkEq10Linked) {
       chkEq10Linked.addEventListener("change", () => {
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(0);
+        if (!_rxModalOpen) _scheduleSyncClientSettings(0);
       });
     }
 
@@ -433,7 +605,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
         }
         updateEqLabelsAndAudio();
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(0);
+        if (!_rxModalOpen) _scheduleSyncClientSettings(0);
       });
     }
 
@@ -455,14 +627,14 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       }
     }
     window.updateAgcUI = updateAgcUI;
-    if (chkAgcEnable) chkAgcEnable.addEventListener("change", () => { updateAgcUI(); autoSaveCurrentState(); _scheduleSyncClientSettings(0); });
+    if (chkAgcEnable) chkAgcEnable.addEventListener("change", () => { updateAgcUI(); autoSaveCurrentState(); if (!_rxModalOpen) _scheduleSyncClientSettings(0); });
     if (sliderAgcDepth) {
-      sliderAgcDepth.addEventListener("input", () => { updateAgcUI(); autoSaveCurrentState(); _scheduleSyncClientSettings(200); });
-      sliderAgcDepth.addEventListener("change", () => { updateAgcUI(); autoSaveCurrentState(); _scheduleSyncClientSettings(0); });
+      sliderAgcDepth.addEventListener("input", () => { updateAgcUI(); autoSaveCurrentState(); if (!_rxModalOpen) _scheduleSyncClientSettings(200); });
+      sliderAgcDepth.addEventListener("change", () => { updateAgcUI(); autoSaveCurrentState(); if (!_rxModalOpen) _scheduleSyncClientSettings(0); });
     }
     if (sliderAgcGain) {
-      sliderAgcGain.addEventListener("input", () => { updateAgcUI(); autoSaveCurrentState(); _scheduleSyncClientSettings(200); });
-      sliderAgcGain.addEventListener("change", () => { updateAgcUI(); autoSaveCurrentState(); _scheduleSyncClientSettings(0); });
+      sliderAgcGain.addEventListener("input", () => { updateAgcUI(); autoSaveCurrentState(); if (!_rxModalOpen) _scheduleSyncClientSettings(200); });
+      sliderAgcGain.addEventListener("change", () => { updateAgcUI(); autoSaveCurrentState(); if (!_rxModalOpen) _scheduleSyncClientSettings(0); });
     }
 
     // Limiter UI Listener
@@ -478,21 +650,23 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
           }
         }
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(0);
+        if (!_rxModalOpen) _scheduleSyncClientSettings(0);
       });
     }
 
     // Jitter Buffer UI Listeners (Network-isolated: ASL vs DMR)
-    function updateJitterUI(ms) {
+    function updateJitterUI(ms, persistStorage = !_rxModalOpen) {
       const defMs = _currentAudioRxNet === "allstar" ? 240 : 180;
       const minMs = _currentAudioRxNet === "allstar" ? 180 : 60;
       const val = Math.max(minMs, Math.min(2000, parseInt(ms, 10) || defMs));
       if (sliderJitterBuffer) sliderJitterBuffer.value = val;
       if (valJitterBuffer) valJitterBuffer.textContent = `${val} ms`;
-      const jitterKey = _currentAudioRxNet === "allstar" ? "proxdmr_asl_jitter_buffer_ms" : "proxdmr_jitter_buffer_ms";
-      localStorage.setItem(jitterKey, val.toString());
+      if (persistStorage) {
+        const jitterKey = _currentAudioRxNet === "allstar" ? "proxdmr_asl_jitter_buffer_ms" : "proxdmr_jitter_buffer_ms";
+        localStorage.setItem(jitterKey, val.toString());
+      }
       if (window.audioPlayer && (!window.audioPlayer.activeProfileNet || window.audioPlayer.activeProfileNet === (_currentAudioRxNet === "allstar" ? "allstar" : "dmr")) && typeof window.audioPlayer.setJitterBufferMs === "function") {
-        window.audioPlayer.setJitterBufferMs(val);
+        window.audioPlayer.setJitterBufferMs(val, false);
       }
     }
     window.updateJitterUI = updateJitterUI;
@@ -500,14 +674,14 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       sliderJitterBuffer.addEventListener("input", () => {
         const v = parseInt(sliderJitterBuffer.value, 10) || 120;
         if (valJitterBuffer) valJitterBuffer.textContent = `${v} ms`;
-        updateJitterUI(v);
+        updateJitterUI(v, !_rxModalOpen);
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(200);
+        if (!_rxModalOpen) _scheduleSyncClientSettings(200);
       });
       sliderJitterBuffer.addEventListener("change", () => {
-        updateJitterUI(sliderJitterBuffer.value);
+        updateJitterUI(sliderJitterBuffer.value, !_rxModalOpen);
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(0);
+        if (!_rxModalOpen) _scheduleSyncClientSettings(0);
       });
     }
 
@@ -516,12 +690,16 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
         const isInputEvt = e && e.type === "input";
         const safe = clampRxBoostDb(inputRxBoostDb.value);
         if (!isInputEvt) inputRxBoostDb.value = safe;
-        localStorage.setItem("proxdmr_rx_boost_pct", safe.toString());
+        if (!_rxModalOpen) {
+          localStorage.setItem("proxdmr_rx_boost_pct", safe.toString());
+        }
         if (window.audioPlayer && typeof window.audioPlayer.setRxBoostDb === "function") {
           window.audioPlayer.setRxBoostDb(safe);
         }
         autoSaveCurrentState();
-        _scheduleSyncClientSettings(isInputEvt ? 200 : 0);
+        if (!_rxModalOpen) {
+          _scheduleSyncClientSettings(isInputEvt ? 200 : 0);
+        }
       };
       inputRxBoostDb.addEventListener("input", handleBoostChange);
       inputRxBoostDb.addEventListener("change", handleBoostChange);
@@ -532,7 +710,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     // Presets P1 - P3 Management
     let activeAudioRxPresetId = "1";
 
-    function getAudioRxPresetData(id) {
+    function getAudioRxPresetData(id, allowStorageMigration = true) {
       const defs = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_RX_PRESETS : DEFAULT_PRESETS;
       const baseDef = defs[id] || defs["1"];
       const stored = localStorage.getItem(getPresetStorageKey("preset", id));
@@ -546,7 +724,9 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
           }
           if (_currentAudioRxNet === "allstar" && (!parsed.jitterBuffer || parsed.jitterBuffer < 180)) {
             parsed.jitterBuffer = baseDef.jitterBuffer || 240;
-            localStorage.setItem(getPresetStorageKey("preset", id), JSON.stringify(parsed));
+            if (allowStorageMigration && !_rxModalOpen) {
+              localStorage.setItem(getPresetStorageKey("preset", id), JSON.stringify(parsed));
+            }
           }
           return parsed;
         } catch (_) {}
@@ -554,84 +734,35 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       return baseDef;
     }
 
-    function autoSaveCurrentState() {
-      const currentGains = [];
-      for (let i = 0; i < 10; i++) {
-        const slider = document.getElementById(`eqSlider_${i}`);
-        currentGains.push(slider ? parseInt(slider.value, 10) : DEFAULT_SPEECH_EQ[i]);
+    function autoSaveCurrentState(forceStorage = false) {
+      if (_rxModalOpen && _rxDraft && !forceStorage) {
+        saveCurrentControlsToRxDraft(activeAudioRxPresetId);
+        return;
       }
-      const data = {
-        eq10Enable: chkEq10Enable ? chkEq10Enable.checked : true,
-        eq10Linked: chkEq10Linked ? chkEq10Linked.checked : true,
-        eq10Gains: currentGains,
-        agcEnable: chkAgcEnable ? chkAgcEnable.checked : true,
-        agcDepth: sliderAgcDepth ? parseInt(sliderAgcDepth.value, 10) : 18,
-        agcGain: sliderAgcGain ? parseInt(sliderAgcGain.value, 10) : 45,
-        limiterEnable: chkLimiterEnable ? chkLimiterEnable.checked : true,
-        jitterBuffer: sliderJitterBuffer ? parseInt(sliderJitterBuffer.value, 10) : 120,
-        boostPct: inputRxBoostDb ? clampRxBoostDb(inputRxBoostDb.value) : 50
-      };
+      const data = readRxControlsState();
       localStorage.setItem(getPresetStorageKey("preset", activeAudioRxPresetId), JSON.stringify(data));
       localStorage.setItem(getPresetStorageKey("active"), activeAudioRxPresetId);
+      _syncFlatAgcFlag(data.agcEnable !== false);
     }
     const autoSaveCurrentPreset = autoSaveCurrentState;
 
     function applyAudioRxPreset(id, skipRemoteSync = false) {
-      activeAudioRxPresetId = String(id);
+      const candidate = String(id);
       const defs = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_RX_PRESETS : DEFAULT_PRESETS;
-      if (!defs[activeAudioRxPresetId]) activeAudioRxPresetId = "1";
+      activeAudioRxPresetId = defs[candidate] ? candidate : "1";
+
+      if (_rxModalOpen && _rxDraft) {
+        _rxDraft.activePresetId = activeAudioRxPresetId;
+        const data = _rxDraft.presets[activeAudioRxPresetId] || cloneRxPreset(getAudioRxPresetData(activeAudioRxPresetId, false));
+        applyRxDataToControlsAndPlayer(data, false);
+        updateAudioRxPresetUI();
+        return;
+      }
+
       localStorage.setItem(getPresetStorageKey("active"), activeAudioRxPresetId);
-      const data = getAudioRxPresetData(activeAudioRxPresetId);
-
-      // 10-Band EQ
-      const eqEnabled = data.eq10Enable !== undefined ? Boolean(data.eq10Enable) : (_currentAudioRxNet !== "allstar");
-      if (chkEq10Enable) chkEq10Enable.checked = eqEnabled;
-      if (chkEq10Linked) chkEq10Linked.checked = data.eq10Linked !== undefined ? Boolean(data.eq10Linked) : true;
-      const defGains = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_SPEECH_EQ : DEFAULT_SPEECH_EQ;
-      const gains = Array.isArray(data.eq10Gains) && data.eq10Gains.length === 10 ? data.eq10Gains : defGains;
-      for (let i = 0; i < 10; i++) {
-        const slider = document.getElementById(`eqSlider_${i}`);
-        if (slider) {
-          slider.value = gains[i];
-          _prevEqSliderVals[i] = gains[i];
-        }
-      }
-
-      // AGC
-      if (chkAgcEnable) chkAgcEnable.checked = data.agcEnable !== undefined ? Boolean(data.agcEnable) : true;
-      if (sliderAgcDepth) sliderAgcDepth.value = data.agcDepth !== undefined ? data.agcDepth : 18;
-      if (sliderAgcGain) sliderAgcGain.value = data.agcGain !== undefined ? data.agcGain : 45;
-
-      // Limiter
-      const limEn = data.limiterEnable !== undefined ? Boolean(data.limiterEnable) : true;
-      if (chkLimiterEnable) chkLimiterEnable.checked = limEn;
-      if (window.audioPlayer) {
-        const curNet = _currentAudioRxNet === "allstar" ? "allstar" : "dmr";
-        if (window.audioPlayer.dspProfiles && window.audioPlayer.dspProfiles[curNet]) {
-          window.audioPlayer.dspProfiles[curNet].limiterEnabled = limEn;
-        }
-        if ((!window.audioPlayer.activeProfileNet || window.audioPlayer.activeProfileNet === curNet) && typeof window.audioPlayer.setLimiterEnabled === "function") {
-          window.audioPlayer.setLimiterEnabled(limEn);
-        }
-      }
-
-      // Jitter & Boost
-      const jBuf = data.jitterBuffer !== undefined ? data.jitterBuffer : 120;
-      updateJitterUI(jBuf);
-
-      // Jitter & Boost (1..100%, default 50%)
-      const storedBoost = localStorage.getItem("proxdmr_rx_boost_pct");
-      const bPct = data.boostPct !== undefined 
-        ? clampRxBoostDb(data.boostPct) 
-        : (storedBoost !== null ? clampRxBoostDb(storedBoost) : 50);
-      if (inputRxBoostDb) inputRxBoostDb.value = bPct;
-      localStorage.setItem("proxdmr_rx_boost_pct", bPct.toString());
-      if (window.audioPlayer && typeof window.audioPlayer.setRxBoostDb === "function") {
-        window.audioPlayer.setRxBoostDb(bPct);
-      }
-
-      updateEqLabelsAndAudio();
-      updateAgcUI();
+      const data = getAudioRxPresetData(activeAudioRxPresetId, true);
+      applyRxDataToControlsAndPlayer(data, true);
+      _syncFlatAgcFlag(data.agcEnable !== false);
       updateAudioRxPresetUI();
       if (!skipRemoteSync) {
         _scheduleSyncClientSettings(0);
@@ -640,13 +771,18 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     window.applyAudioRxPreset = applyAudioRxPreset;
 
     function saveCurrentToAudioRxPreset(id) {
-      autoSaveCurrentState();
-      _scheduleSyncClientSettings(0);
+      const targetId = String(id || activeAudioRxPresetId || "1");
+      if (_rxModalOpen && _rxDraft) {
+        saveCurrentControlsToRxDraft(targetId);
+      } else {
+        autoSaveCurrentState(true);
+        _scheduleSyncClientSettings(0);
+      }
 
       if (saveAudioRxPresetBtn) {
         saveAudioRxPresetBtn.classList.add("saved-flash");
         if (saveAudioRxPresetText) {
-          saveAudioRxPresetText.textContent = window.t ? window.t("audio_rx.btn_saved_text", { id }) : `✓ Сохранено в P${id}`;
+          saveAudioRxPresetText.textContent = window.t ? window.t("audio_rx.btn_saved_text", { id: targetId }) : `✓ Сохранено в P${targetId}`;
         }
         setTimeout(() => {
           saveAudioRxPresetBtn.classList.remove("saved-flash");
@@ -660,6 +796,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     function updateAudioRxPresetUI() {
       const dmrPres = localStorage.getItem("proxdmr_audio_rx_active_preset") || "1";
       const aslPres = localStorage.getItem("proxdmr_asl_audio_rx_active_preset") || "1";
+      const persistedCur = _currentAudioRxNet === "allstar" ? aslPres : dmrPres;
       audioRxPresetButtons.forEach(btn => {
         const pId = btn.getAttribute("data-audio-rx-preset");
         btn.classList.toggle("active", pId === activeAudioRxPresetId);
@@ -676,12 +813,12 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
         });
       });
       document.querySelectorAll(".btn-audio-rx-mini-preset .mini-preset-label").forEach(lbl => {
-        if (!lbl.closest(".radio-container, .hotspot-card")) lbl.textContent = `P${activeAudioRxPresetId}`;
+        if (!lbl.closest(".radio-container, .hotspot-card")) lbl.textContent = `P${persistedCur}`;
       });
       document.querySelectorAll(".audio-rx-menu .mini-preset-item").forEach(item => {
         if (!item.closest(".radio-container, .hotspot-card")) {
           const pId = item.getAttribute("data-audio-rx-preset");
-          item.classList.toggle("active", pId === activeAudioRxPresetId);
+          item.classList.toggle("active", pId === persistedCur);
         }
       });
       if (saveAudioRxPresetText) {
@@ -710,7 +847,14 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     if (btnResetAudioRxDefaults) {
       btnResetAudioRxDefaults.addEventListener("click", () => {
         const defs = _currentAudioRxNet === "allstar" ? DEFAULT_ANALOG_RX_PRESETS : DEFAULT_PRESETS;
-        const fresh = defs[activeAudioRxPresetId] || defs["1"];
+        const fresh = cloneRxPreset(defs[activeAudioRxPresetId] || defs["1"]);
+        if (_rxModalOpen && _rxDraft) {
+          _rxDraft.presets[activeAudioRxPresetId] = fresh;
+          _rxDraft.dirtyPresets[activeAudioRxPresetId] = true;
+          applyRxDataToControlsAndPlayer(fresh, false);
+          updateAudioRxPresetUI();
+          return;
+        }
         localStorage.setItem(getPresetStorageKey("preset", activeAudioRxPresetId), JSON.stringify(fresh));
         applyAudioRxPreset(activeAudioRxPresetId, false);
       });
@@ -762,6 +906,10 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     return [];
   }
 
+  let _txModalOpen = false;
+  let _txSnapshot = null;
+  let _txDraft = null;
+
   async function syncBtMicAvailability() {
     const isApk = isAndroidApkEnvironment();
     const apkRow = document.getElementById("txApkBtRow");
@@ -777,7 +925,9 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     if (!isApk) {
       if (!selectTxBrowserMic) return false;
       const inputs = await queryBrowserAudioInputs();
-      const savedMicId = localStorage.getItem("proxdmr_tx_browser_mic_id") || "";
+      const savedMicId = (_txModalOpen && _txDraft)
+        ? (_txDraft.browserMicId || "")
+        : (localStorage.getItem("proxdmr_tx_browser_mic_id") || "");
       const defLabel = (typeof window !== "undefined" && typeof window.t === "function")
         ? window.t("audio_tx.mic_default", {}, "По умолчанию (Системный)")
         : "По умолчанию (Системный)";
@@ -831,14 +981,22 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       apkRow.title = window.t ? window.t("audio_tx.bt_use_mic_tip", {}, "Использовать микрофон Bluetooth-гарнитуры для передачи") : "Использовать микрофон Bluetooth-гарнитуры для передачи";
     }
 
-    const savedPref = localStorage.getItem("proxdmr_tx_bt_mic") === "true";
+    const savedPref = (_txModalOpen && _txDraft)
+      ? Boolean(_txDraft.btMicEnabled)
+      : (localStorage.getItem("proxdmr_tx_bt_mic") === "true");
     chkTxBluetoothMic.checked = savedPref;
 
     if (savedPref) {
-      const targetId = localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "";
+      const targetId = (_txModalOpen && _txDraft)
+        ? (_txDraft.btMicSelectedId || "")
+        : (localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "");
       const dev = btDevices.find(d => d.id === targetId) || btDevices[0];
       if (dev) {
-        localStorage.setItem("proxdmr_tx_bt_mic_selected_id", dev.id);
+        if (_txModalOpen && _txDraft) {
+          _txDraft.btMicSelectedId = dev.id;
+        } else {
+          localStorage.setItem("proxdmr_tx_bt_mic_selected_id", dev.id);
+        }
         if (window.AndroidBridge && typeof window.AndroidBridge.setBluetoothMicEnabled === "function") {
           window.AndroidBridge.setBluetoothMicEnabled(true, dev.id);
         }
@@ -868,7 +1026,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     if (!modal || !listEl) return;
 
     listEl.innerHTML = "";
-    let selectedId = localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || (btDevices[0] && btDevices[0].id) || "";
+    let selectedId = ((_txModalOpen && _txDraft) ? _txDraft.btMicSelectedId : localStorage.getItem("proxdmr_tx_bt_mic_selected_id")) || (btDevices[0] && btDevices[0].id) || "";
 
     btDevices.forEach((dev) => {
       const item = document.createElement("label");
@@ -892,7 +1050,11 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     if (closeBtn) closeBtn.onclick = closeModal;
     if (confirmBtn) {
       confirmBtn.onclick = () => {
-        localStorage.setItem("proxdmr_tx_bt_mic_selected_id", selectedId);
+        if (_txModalOpen && _txDraft) {
+          _txDraft.btMicSelectedId = selectedId;
+        } else {
+          localStorage.setItem("proxdmr_tx_bt_mic_selected_id", selectedId);
+        }
         sessionStorage.setItem("proxdmr_bt_mic_prompt_shown", "true");
         closeModal();
         if (typeof onSelectCallback === "function") onSelectCallback(selectedId);
@@ -1047,28 +1209,230 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       }
     }
 
+    function readTxControlsToPresetObj() {
+      const pfx = getTxPrefix();
+      const mgVal = sliderTxMicGain ? (parseFloat(sliderTxMicGain.value) || 0) : 0;
+      const btVal = (chkTxBluetoothMic && !chkTxBluetoothMic.disabled)
+        ? chkTxBluetoothMic.checked
+        : (_txModalOpen && _txDraft
+          ? Boolean(_txDraft.btMicEnabled)
+          : (localStorage.getItem(`${pfx}bt_mic`) === "true" || localStorage.getItem("proxdmr_tx_bt_mic") === "true"));
+      return {
+        txBtMicEnabled: btVal,
+        txMicGain: mgVal,
+        txNoiseSuppression: chkTxNoiseSuppression ? chkTxNoiseSuppression.checked : false,
+        txBrowserAgc: chkTxBrowserAgc ? chkTxBrowserAgc.checked : false,
+        txDspAgc: chkTxDspAgc ? chkTxDspAgc.checked : false,
+        txEchoCancellation: chkTxEchoCancellation ? chkTxEchoCancellation.checked : false,
+        txGateEnabled: chkTxGate ? chkTxGate.checked : true,
+        txGateThreshold: sliderTxGate ? (parseFloat(sliderTxGate.value) || -45) : -45,
+        txHpfEnabled: chkTxHpf ? chkTxHpf.checked : true,
+        txPresenceBoost: sliderTxPresence ? (parseFloat(sliderTxPresence.value) || 0) : 0,
+        txEqLow: sliderTxEqLow ? (parseFloat(sliderTxEqLow.value) || 0) : 0,
+        txEqMid: sliderTxEqMid ? (parseFloat(sliderTxEqMid.value) || 0) : 0,
+        txEqHigh: sliderTxEqHigh ? (parseFloat(sliderTxEqHigh.value) || 0) : 0,
+        txEqPreset: _currentActiveTxEqPreset || "standard"
+      };
+    }
+
+    function applyTxDataToControls(data) {
+      const isAsl = (_currentAudioTxNet === "allstar");
+      const txMicGain = data.txMicGain !== undefined ? data.txMicGain : 0;
+      const txNs = data.txNoiseSuppression !== undefined ? Boolean(data.txNoiseSuppression) : false;
+      const txAgc = data.txBrowserAgc !== undefined ? Boolean(data.txBrowserAgc) : false;
+      const txDspAgcVal = data.txDspAgc !== undefined ? Boolean(data.txDspAgc) : (isAsl ? true : false);
+      const txAec = data.txEchoCancellation !== undefined ? Boolean(data.txEchoCancellation) : false;
+      const txGate = data.txGateEnabled !== undefined ? Boolean(data.txGateEnabled) : true;
+      const txGateThr = data.txGateThreshold !== undefined ? data.txGateThreshold : -45;
+      const txHpf = data.txHpfEnabled !== undefined ? Boolean(data.txHpfEnabled) : true;
+      const txPres = data.txPresenceBoost !== undefined ? data.txPresenceBoost : 0;
+      const txEqLowVal = data.txEqLow !== undefined ? data.txEqLow : 0;
+      const txEqMidVal = data.txEqMid !== undefined ? data.txEqMid : 0;
+      const txEqHighVal = data.txEqHigh !== undefined ? data.txEqHigh : 0;
+      const txEqPresetVal = data.txEqPreset || "standard";
+
+      if (chkTxBluetoothMic && !chkTxBluetoothMic.disabled && data.txBtMicEnabled !== undefined) {
+        chkTxBluetoothMic.checked = Boolean(data.txBtMicEnabled);
+      }
+      if (sliderTxMicGain) sliderTxMicGain.value = txMicGain;
+      if (chkTxNoiseSuppression) chkTxNoiseSuppression.checked = txNs;
+      if (chkTxBrowserAgc) chkTxBrowserAgc.checked = txAgc;
+      if (chkTxDspAgc) chkTxDspAgc.checked = txDspAgcVal;
+      if (chkTxEchoCancellation) chkTxEchoCancellation.checked = txAec;
+      if (chkTxGate) chkTxGate.checked = txGate;
+      if (sliderTxGate) sliderTxGate.value = txGateThr;
+      if (chkTxHpf) chkTxHpf.checked = txHpf;
+      if (sliderTxPresence) sliderTxPresence.value = txPres;
+      if (sliderTxEqLow) sliderTxEqLow.value = txEqLowVal;
+      if (sliderTxEqMid) sliderTxEqMid.value = txEqMidVal;
+      if (sliderTxEqHigh) sliderTxEqHigh.value = txEqHighVal;
+
+      eqPresetButtons.forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.eqPreset === txEqPresetVal);
+      });
+      _currentActiveTxEqPreset = txEqPresetVal;
+
+      updateTxBadges();
+      applyTxDspSettings(true);
+      updateMicTrackConstraints();
+    }
+
+    function saveCurrentControlsToTxDraft(targetId = null) {
+      if (!_txDraft) return;
+      const pid = String(targetId || activeAudioTxPresetId || "1");
+      const curObj = readTxControlsToPresetObj();
+      _txDraft.activePresetId = pid;
+      _txDraft.presets[pid] = Object.assign({}, curObj);
+      _txDraft.dirtyPresets[pid] = true;
+      if (chkTxBluetoothMic && !chkTxBluetoothMic.disabled) {
+        _txDraft.btMicEnabled = chkTxBluetoothMic.checked;
+      }
+    }
+
+    function beginTxDraftSession() {
+      const isAsl = (_currentAudioTxNet === "allstar");
+      const defs = isAsl ? defaultAnalogTxPresets : defaultAudioTxPresets;
+      const presetIds = isAsl ? ["1", "2", "3", "4", "5"] : ["1", "2", "3"];
+      const storedActive = localStorage.getItem(getTxPresetStorageKey("active")) || "1";
+      const startActiveId = defs[storedActive] ? storedActive : "1";
+      const presetsSnap = {};
+      const presetsDraft = {};
+      presetIds.forEach((pid) => {
+        const pObj = Object.assign({}, getAudioTxPresetData(pid));
+        presetsSnap[pid] = Object.assign({}, pObj);
+        presetsDraft[pid] = Object.assign({}, pObj);
+      });
+      const browserMicId = localStorage.getItem("proxdmr_tx_browser_mic_id") || "";
+      const btMicEnabled = localStorage.getItem("proxdmr_tx_bt_mic") === "true";
+      const btMicSelectedId = localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "";
+
+      _txSnapshot = {
+        net: _currentAudioTxNet,
+        activePresetId: startActiveId,
+        presetIds: presetIds.slice(),
+        presets: presetsSnap,
+        activeData: Object.assign({}, presetsSnap[startActiveId]),
+        browserMicId,
+        btMicEnabled,
+        btMicSelectedId
+      };
+      _txDraft = {
+        activePresetId: startActiveId,
+        presetIds: presetIds.slice(),
+        presets: presetsDraft,
+        dirtyPresets: {},
+        browserMicId,
+        btMicEnabled,
+        btMicSelectedId
+      };
+      activeAudioTxPresetId = startActiveId;
+      applyTxDataToControls(_txDraft.presets[activeAudioTxPresetId]);
+      if (selectTxBrowserMic) selectTxBrowserMic.value = browserMicId;
+      updateAudioTxPresetUI();
+    }
+
+    function commitTxDraft() {
+      const pfx = getTxPrefix();
+      if (_txDraft) {
+        saveCurrentControlsToTxDraft(activeAudioTxPresetId);
+        const curData = _txDraft.presets[activeAudioTxPresetId] || readTxControlsToPresetObj();
+        (_txDraft.presetIds || ["1", "2", "3"]).forEach((pid) => {
+          if (_txDraft.dirtyPresets[pid] || pid === activeAudioTxPresetId) {
+            localStorage.setItem(getTxPresetStorageKey("preset", pid), JSON.stringify(_txDraft.presets[pid]));
+          }
+        });
+        localStorage.setItem(getTxPresetStorageKey("active"), activeAudioTxPresetId);
+
+        localStorage.setItem(`${pfx}mic_gain`, String(curData.txMicGain));
+        localStorage.setItem(`${pfx}bt_mic`, String(Boolean(_txDraft.btMicEnabled)));
+        localStorage.setItem(`${pfx}ns`, String(Boolean(curData.txNoiseSuppression)));
+        localStorage.setItem(`${pfx}agc`, String(Boolean(curData.txBrowserAgc)));
+        localStorage.setItem(`${pfx}dsp_agc`, String(Boolean(curData.txDspAgc)));
+        localStorage.setItem(`${pfx}aec`, String(Boolean(curData.txEchoCancellation)));
+        localStorage.setItem(`${pfx}gate_enabled`, String(Boolean(curData.txGateEnabled)));
+        localStorage.setItem(`${pfx}gate_threshold`, String(curData.txGateThreshold));
+        localStorage.setItem(`${pfx}hpf`, String(Boolean(curData.txHpfEnabled)));
+        localStorage.setItem(`${pfx}presence`, String(curData.txPresenceBoost));
+        localStorage.setItem(`${pfx}eq_low`, String(curData.txEqLow));
+        localStorage.setItem(`${pfx}eq_mid`, String(curData.txEqMid));
+        localStorage.setItem(`${pfx}eq_high`, String(curData.txEqHigh));
+        localStorage.setItem(`${pfx}eq_preset`, String(curData.txEqPreset || "standard"));
+
+        localStorage.setItem("proxdmr_tx_browser_mic_id", String(_txDraft.browserMicId || ""));
+        localStorage.setItem("proxdmr_tx_bt_mic", _txDraft.btMicEnabled ? "true" : "false");
+        if (_txDraft.btMicSelectedId !== undefined) {
+          localStorage.setItem("proxdmr_tx_bt_mic_selected_id", String(_txDraft.btMicSelectedId || ""));
+        }
+      } else {
+        autoSaveCurrentTxState(true, true, true);
+      }
+
+      _txModalOpen = false;
+      _txSnapshot = null;
+      _txDraft = null;
+      applyTxDspSettings(true);
+      updateAudioTxPresetUI();
+      _scheduleSyncClientSettings(0);
+    }
+
+    function rollbackTxDraft() {
+      const snap = _txSnapshot;
+      _txModalOpen = false;
+      _txSnapshot = null;
+      _txDraft = null;
+      if (expertDrawer) {
+        expertDrawer.classList.remove("active");
+      }
+      if (!snap) return;
+
+      _currentAudioTxNet = snap.net;
+      activeAudioTxPresetId = snap.activePresetId;
+      applyTxDataToControls(snap.activeData);
+      if (selectTxBrowserMic) {
+        selectTxBrowserMic.value = snap.browserMicId || "";
+      }
+      if (chkTxBluetoothMic && !chkTxBluetoothMic.disabled) {
+        chkTxBluetoothMic.checked = Boolean(snap.btMicEnabled);
+      }
+      if (isAndroidApkEnvironment() && window.AndroidBridge && typeof window.AndroidBridge.setBluetoothMicEnabled === "function") {
+        window.AndroidBridge.setBluetoothMicEnabled(Boolean(snap.btMicEnabled), snap.btMicSelectedId || "");
+      }
+      updateAudioTxPresetUI();
+    }
+
     function openModal() {
       if (audioTxModal) {
         if (typeof window.closePrimaryModals === "function") {
           window.closePrimaryModals("audioTxModal");
         }
+        _txModalOpen = true;
         audioTxModal.style.display = "flex";
         audioTxModal.classList.add("active");
         _pushNavState("modal", "audioTxModal");
       }
     }
 
-    function closeModal() {
+    function closeModal(committed = false, fromPopstate = false) {
       if (audioTxModal && (audioTxModal.classList.contains("active") || audioTxModal.style.display === "flex")) {
+        if (!committed && _txModalOpen) {
+          rollbackTxDraft();
+        } else {
+          _txModalOpen = false;
+          _txSnapshot = null;
+          _txDraft = null;
+          if (expertDrawer) expertDrawer.classList.remove("active");
+        }
         audioTxModal.classList.remove("active");
         audioTxModal.style.display = "";
         stopTxMicModalMeter();
         stopParrotPlayback();
         releaseMicrophone();
-        _notifyNavClosed();
+        if (!fromPopstate) {
+          _notifyNavClosed();
+        }
       }
     }
-    window.closeAudioTxModal = closeModal;
+    window.closeAudioTxModal = (fromPopstate = false) => closeModal(false, Boolean(fromPopstate));
 
     _currentAudioTxNet = "dmr";
     _currentAudioTxHid = null;
@@ -1085,14 +1449,20 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
             chkTxBluetoothMic.disabled = true;
           }
           if (txBtDeviceBadge) txBtDeviceBadge.style.display = "none";
-          localStorage.setItem("proxdmr_tx_bt_mic", "false");
+          if (_txModalOpen && _txDraft) {
+            _txDraft.btMicEnabled = false;
+          } else {
+            localStorage.setItem("proxdmr_tx_bt_mic", "false");
+          }
           if (typeof window.showToast === "function") {
             window.showToast(window.t ? window.t("audio_tx.bt_not_found_toast", {}, "⚠️ Bluetooth-гарнитура с микрофоном не обнаружена") : "⚠️ Bluetooth-гарнитура с микрофоном не обнаружена", 3000);
           }
           return;
         }
 
-        const targetId = localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "";
+        const targetId = (_txModalOpen && _txDraft)
+          ? (_txDraft.btMicSelectedId || "")
+          : (localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "");
         if (btDevices.length > 1) {
           const promptShown = sessionStorage.getItem("proxdmr_bt_mic_prompt_shown") === "true";
           if (!promptShown) {
@@ -1106,7 +1476,11 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
         const activeDev = btDevices.find(d => d.id === targetId) || btDevices[0];
         await applyBtMicDevice(activeDev ? activeDev.id : "", btDevices);
       } else {
-        localStorage.setItem("proxdmr_tx_bt_mic", "false");
+        if (_txModalOpen && _txDraft) {
+          _txDraft.btMicEnabled = false;
+        } else {
+          localStorage.setItem("proxdmr_tx_bt_mic", "false");
+        }
         if (typeof window !== "undefined" && window.AndroidBridge && typeof window.AndroidBridge.setBluetoothMicEnabled === "function") {
           window.AndroidBridge.setBluetoothMicEnabled(false, "");
         }
@@ -1123,10 +1497,15 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       const dev = (btDevices && btDevices.find(d => d.id === deviceId)) || (btDevices && btDevices[0]);
       const targetId = dev ? dev.id : deviceId;
 
-      if (targetId) {
-        localStorage.setItem("proxdmr_tx_bt_mic_selected_id", targetId);
+      if (_txModalOpen && _txDraft) {
+        if (targetId) _txDraft.btMicSelectedId = targetId;
+        _txDraft.btMicEnabled = true;
+      } else {
+        if (targetId) {
+          localStorage.setItem("proxdmr_tx_bt_mic_selected_id", targetId);
+        }
+        localStorage.setItem("proxdmr_tx_bt_mic", "true");
       }
-      localStorage.setItem("proxdmr_tx_bt_mic", "true");
 
       if (typeof window !== "undefined" && window.AndroidBridge && typeof window.AndroidBridge.setBluetoothMicEnabled === "function") {
         window.AndroidBridge.setBluetoothMicEnabled(true, targetId);
@@ -1152,58 +1531,31 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     let activeAudioTxPresetId = "1";
     let _currentActiveTxEqPreset = "standard";
 
-    function autoSaveCurrentTxState(skipRemoteSync = false, immediate = false) {
+    function autoSaveCurrentTxState(skipRemoteSync = false, immediate = false, forceStorage = false) {
+      if (_txModalOpen && _txDraft && !forceStorage) {
+        saveCurrentControlsToTxDraft(activeAudioTxPresetId);
+        return;
+      }
       const pfx = getTxPrefix();
-      const mgVal = sliderTxMicGain ? (parseFloat(sliderTxMicGain.value) || 0) : 0;
-      const btVal = (chkTxBluetoothMic && !chkTxBluetoothMic.disabled)
-        ? chkTxBluetoothMic.checked
-        : (localStorage.getItem(`${pfx}bt_mic`) === "true" || localStorage.getItem("proxdmr_tx_bt_mic") === "true");
-      const nsVal = chkTxNoiseSuppression ? chkTxNoiseSuppression.checked : false;
-      const agcVal = chkTxBrowserAgc ? chkTxBrowserAgc.checked : false;
-      const dspAgcVal = chkTxDspAgc ? chkTxDspAgc.checked : false;
-      const aecVal = chkTxEchoCancellation ? chkTxEchoCancellation.checked : false;
-      const gateEn = chkTxGate ? chkTxGate.checked : true;
-      const gateThr = sliderTxGate ? (parseFloat(sliderTxGate.value) || -45) : -45;
-      const hpfVal = chkTxHpf ? chkTxHpf.checked : true;
-      const presVal = sliderTxPresence ? (parseFloat(sliderTxPresence.value) || 0) : 0;
-      const eqLowVal = sliderTxEqLow ? (parseFloat(sliderTxEqLow.value) || 0) : 0;
-      const eqMidVal = sliderTxEqMid ? (parseFloat(sliderTxEqMid.value) || 0) : 0;
-      const eqHighVal = sliderTxEqHigh ? (parseFloat(sliderTxEqHigh.value) || 0) : 0;
-      const eqPresetVal = _currentActiveTxEqPreset || "standard";
+      const presetData = readTxControlsToPresetObj();
 
       // 1. Плоские ключи с префиксом сети (proxdmr_tx_ / proxdmr_asl_tx_)
-      localStorage.setItem(`${pfx}mic_gain`, mgVal.toString());
-      localStorage.setItem(`${pfx}bt_mic`, btVal.toString());
-      localStorage.setItem(`${pfx}ns`, nsVal.toString());
-      localStorage.setItem(`${pfx}agc`, agcVal.toString());
-      localStorage.setItem(`${pfx}dsp_agc`, dspAgcVal.toString());
-      localStorage.setItem(`${pfx}aec`, aecVal.toString());
-      localStorage.setItem(`${pfx}gate_enabled`, gateEn.toString());
-      localStorage.setItem(`${pfx}gate_threshold`, gateThr.toString());
-      localStorage.setItem(`${pfx}hpf`, hpfVal.toString());
-      localStorage.setItem(`${pfx}presence`, presVal.toString());
-      localStorage.setItem(`${pfx}eq_low`, eqLowVal.toString());
-      localStorage.setItem(`${pfx}eq_mid`, eqMidVal.toString());
-      localStorage.setItem(`${pfx}eq_high`, eqHighVal.toString());
-      localStorage.setItem(`${pfx}eq_preset`, eqPresetVal);
+      localStorage.setItem(`${pfx}mic_gain`, presetData.txMicGain.toString());
+      localStorage.setItem(`${pfx}bt_mic`, presetData.txBtMicEnabled.toString());
+      localStorage.setItem(`${pfx}ns`, presetData.txNoiseSuppression.toString());
+      localStorage.setItem(`${pfx}agc`, presetData.txBrowserAgc.toString());
+      localStorage.setItem(`${pfx}dsp_agc`, presetData.txDspAgc.toString());
+      localStorage.setItem(`${pfx}aec`, presetData.txEchoCancellation.toString());
+      localStorage.setItem(`${pfx}gate_enabled`, presetData.txGateEnabled.toString());
+      localStorage.setItem(`${pfx}gate_threshold`, presetData.txGateThreshold.toString());
+      localStorage.setItem(`${pfx}hpf`, presetData.txHpfEnabled.toString());
+      localStorage.setItem(`${pfx}presence`, presetData.txPresenceBoost.toString());
+      localStorage.setItem(`${pfx}eq_low`, presetData.txEqLow.toString());
+      localStorage.setItem(`${pfx}eq_mid`, presetData.txEqMid.toString());
+      localStorage.setItem(`${pfx}eq_high`, presetData.txEqHigh.toString());
+      localStorage.setItem(`${pfx}eq_preset`, presetData.txEqPreset);
 
       // 2. Мгновенная запись в текущий активный пресет
-      const presetData = {
-        txBtMicEnabled: btVal,
-        txMicGain: mgVal,
-        txNoiseSuppression: nsVal,
-        txBrowserAgc: agcVal,
-        txDspAgc: dspAgcVal,
-        txEchoCancellation: aecVal,
-        txGateEnabled: gateEn,
-        txGateThreshold: gateThr,
-        txHpfEnabled: hpfVal,
-        txPresenceBoost: presVal,
-        txEqLow: eqLowVal,
-        txEqMid: eqMidVal,
-        txEqHigh: eqHighVal,
-        txEqPreset: eqPresetVal
-      };
       localStorage.setItem(getTxPresetStorageKey("preset", activeAudioTxPresetId), JSON.stringify(presetData));
       localStorage.setItem(getTxPresetStorageKey("active"), activeAudioTxPresetId);
 
@@ -1252,9 +1604,8 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
           sec.style.display = "";
         });
 
+        beginTxDraftSession();
         openModal();
-        const curPres = localStorage.getItem(getTxPresetStorageKey("active")) || "1";
-        applyAudioTxPreset(curPres, true);
         (async () => {
           try {
             if (!window.micStream && typeof initAudio === "function") {
@@ -1293,27 +1644,20 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
           e.stopPropagation();
           return;
         }
-        closeModal();
-        if (typeof window.flushPendingClientSettingsSync === "function") {
-          window.flushPendingClientSettingsSync();
-        }
+        closeModal(false, false);
       });
       closeBtn.addEventListener("pointercancel", () => {
         if (closeLongPressTimer) clearTimeout(closeLongPressTimer);
       });
     }
     if (closeBottomBtn) closeBottomBtn.addEventListener("click", () => {
-      saveTxSettingsToStorage(false, true);
-      applyTxDspSettings(true);
-      closeModal();
+      commitTxDraft();
+      closeModal(true, false);
     });
     if (audioTxModal) {
       audioTxModal.addEventListener("click", (e) => {
         if (e.target === audioTxModal) {
-          closeModal();
-          if (typeof window.flushPendingClientSettingsSync === "function") {
-            window.flushPendingClientSettingsSync();
-          }
+          closeModal(false, false);
         }
       });
     }
@@ -1373,8 +1717,12 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     if (selectTxBrowserMic) {
       selectTxBrowserMic.addEventListener("change", async () => {
         const chosenMicId = selectTxBrowserMic.value || "";
-        localStorage.setItem("proxdmr_tx_browser_mic_id", chosenMicId);
-        _scheduleSyncClientSettings(0);
+        if (_txModalOpen && _txDraft) {
+          _txDraft.browserMicId = chosenMicId;
+        } else {
+          localStorage.setItem("proxdmr_tx_browser_mic_id", chosenMicId);
+          _scheduleSyncClientSettings(0);
+        }
         releaseMicrophone();
         if (typeof initAudio === "function") {
           await initAudio();
@@ -1545,10 +1893,20 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       startTxMicModalMeter();
 
       if (window.ws && window.ws.readyState === WebSocket.OPEN) {
+        const curTx = readTxControlsToPresetObj();
         window.ws.send(JSON.stringify({
           type: "parrot_test_start",
           network: _currentAudioTxNet || "dmr",
-          hotspot_id: _currentAudioTxHid || window.activeHotspotId || "default"
+          hotspot_id: _currentAudioTxHid || window.activeHotspotId || "default",
+          preview_tx_dsp: {
+            hpf_enabled: Boolean(curTx.txHpfEnabled),
+            presence_boost: Number(curTx.txPresenceBoost) || 0,
+            eq_low: Number(curTx.txEqLow) || 0,
+            eq_mid: Number(curTx.txEqMid) || 0,
+            eq_high: Number(curTx.txEqHigh) || 0,
+            mic_gain: Number(curTx.txMicGain) || 0,
+            dsp_agc: Boolean(curTx.txDspAgc)
+          }
         }));
       } else {
         stopParrotPlayback();
@@ -1808,48 +2166,28 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     }
 
     function applyAudioTxPreset(id, skipRemoteSync = false) {
-      activeAudioTxPresetId = String(id);
+      const candidate = String(id);
       const defs = _currentAudioTxNet === "allstar" ? defaultAnalogTxPresets : defaultAudioTxPresets;
-      if (!defs[activeAudioTxPresetId]) activeAudioTxPresetId = "1";
+      activeAudioTxPresetId = defs[candidate] ? candidate : "1";
+
+      if (_txModalOpen && _txDraft) {
+        _txDraft.activePresetId = activeAudioTxPresetId;
+        const data = _txDraft.presets[activeAudioTxPresetId] || Object.assign({}, getAudioTxPresetData(activeAudioTxPresetId));
+        applyTxDataToControls(data);
+        if (chkTxBluetoothMic && !chkTxBluetoothMic.disabled && data.txBtMicEnabled !== undefined) {
+          _txDraft.btMicEnabled = Boolean(data.txBtMicEnabled);
+          if (isAndroidApkEnvironment()) {
+            updateBtMicRouting();
+          }
+        }
+        updateAudioTxPresetUI();
+        return;
+      }
+
       localStorage.setItem(getTxPresetStorageKey("active"), activeAudioTxPresetId);
       const data = getAudioTxPresetData(activeAudioTxPresetId);
-
-      const isAsl = (_currentAudioTxNet === "allstar");
-      const txMicGain = data.txMicGain !== undefined ? data.txMicGain : 0;
-      const txNs = data.txNoiseSuppression !== undefined ? Boolean(data.txNoiseSuppression) : false;
-      const txAgc = data.txBrowserAgc !== undefined ? Boolean(data.txBrowserAgc) : false;
-      const txDspAgcVal = data.txDspAgc !== undefined ? Boolean(data.txDspAgc) : (isAsl ? true : false);
-      const txAec = data.txEchoCancellation !== undefined ? Boolean(data.txEchoCancellation) : false;
-      const txGate = data.txGateEnabled !== undefined ? Boolean(data.txGateEnabled) : true;
-      const txGateThr = data.txGateThreshold !== undefined ? data.txGateThreshold : -45;
-      const txHpf = data.txHpfEnabled !== undefined ? Boolean(data.txHpfEnabled) : true;
-      const txPres = data.txPresenceBoost !== undefined ? data.txPresenceBoost : 0;
-      const txEqLowVal = data.txEqLow !== undefined ? data.txEqLow : 0;
-      const txEqMidVal = data.txEqMid !== undefined ? data.txEqMid : 0;
-      const txEqHighVal = data.txEqHigh !== undefined ? data.txEqHigh : 0;
-      const txEqPresetVal = data.txEqPreset || "standard";
-
-      if (chkTxBluetoothMic && !chkTxBluetoothMic.disabled && data.txBtMicEnabled !== undefined) {
-        chkTxBluetoothMic.checked = Boolean(data.txBtMicEnabled);
-      }
-      if (sliderTxMicGain) sliderTxMicGain.value = txMicGain;
-      if (chkTxNoiseSuppression) chkTxNoiseSuppression.checked = txNs;
-      if (chkTxBrowserAgc) chkTxBrowserAgc.checked = txAgc;
-      if (chkTxDspAgc) chkTxDspAgc.checked = txDspAgcVal;
-      if (chkTxEchoCancellation) chkTxEchoCancellation.checked = txAec;
-      if (chkTxGate) chkTxGate.checked = txGate;
-      if (sliderTxGate) sliderTxGate.value = txGateThr;
-      if (chkTxHpf) chkTxHpf.checked = txHpf;
-      if (sliderTxPresence) sliderTxPresence.value = txPres;
-      if (sliderTxEqLow) sliderTxEqLow.value = txEqLowVal;
-      if (sliderTxEqMid) sliderTxEqMid.value = txEqMidVal;
-      if (sliderTxEqHigh) sliderTxEqHigh.value = txEqHighVal;
-      setEqPresetActive(txEqPresetVal, true);
-
-      updateTxBadges();
-      saveTxSettingsToStorage(true);
-      applyTxDspSettings(true);
-      updateMicTrackConstraints();
+      applyTxDataToControls(data);
+      saveTxSettingsToStorage(true, false, true);
       if (!skipRemoteSync && chkTxBluetoothMic && !chkTxBluetoothMic.disabled && isAndroidApkEnvironment() && data.txBtMicEnabled !== undefined) {
         updateBtMicRouting();
       }
@@ -1863,7 +2201,11 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     function saveCurrentToAudioTxPreset(id) {
       const targetId = String(id || activeAudioTxPresetId || "1");
       activeAudioTxPresetId = targetId;
-      autoSaveCurrentTxState(false, true);
+      if (_txModalOpen && _txDraft) {
+        saveCurrentControlsToTxDraft(targetId);
+      } else {
+        autoSaveCurrentTxState(false, true, true);
+      }
 
       if (saveAudioTxPresetBtn) {
         saveAudioTxPresetBtn.classList.add("saved-flash");
@@ -1882,6 +2224,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     function updateAudioTxPresetUI() {
       const dmrPres = localStorage.getItem("proxdmr_audio_tx_active_preset") || "1";
       const aslPres = localStorage.getItem("proxdmr_asl_audio_tx_active_preset") || "1";
+      const persistedCur = _currentAudioTxNet === "allstar" ? aslPres : dmrPres;
       audioTxPresetButtons.forEach(btn => {
         const pId = btn.getAttribute("data-audio-tx-preset");
         btn.classList.toggle("active", pId === activeAudioTxPresetId);
@@ -1898,12 +2241,12 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
         });
       });
       document.querySelectorAll(".btn-audio-tx-mini-preset .mini-preset-label").forEach(lbl => {
-        if (!lbl.closest(".radio-container, .hotspot-card")) lbl.textContent = `P${activeAudioTxPresetId}`;
+        if (!lbl.closest(".radio-container, .hotspot-card")) lbl.textContent = `P${persistedCur}`;
       });
       document.querySelectorAll(".audio-tx-menu .mini-preset-item").forEach(item => {
         if (!item.closest(".radio-container, .hotspot-card")) {
           const pId = item.getAttribute("data-audio-tx-preset");
-          item.classList.toggle("active", pId === activeAudioTxPresetId);
+          item.classList.toggle("active", pId === persistedCur);
         }
       });
       if (saveAudioTxPresetText) {
@@ -1985,7 +2328,20 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
     if (resetDefaultsBtn) {
       resetDefaultsBtn.addEventListener("click", () => {
         const defs = _currentAudioTxNet === "allstar" ? defaultAnalogTxPresets : defaultAudioTxPresets;
-        const fresh = defs[activeAudioTxPresetId] || defs["1"];
+        const fresh = Object.assign({}, defs[activeAudioTxPresetId] || defs["1"]);
+        if (_txModalOpen && _txDraft) {
+          _txDraft.presets[activeAudioTxPresetId] = fresh;
+          _txDraft.dirtyPresets[activeAudioTxPresetId] = true;
+          applyTxDataToControls(fresh);
+          if (chkTxBluetoothMic && !chkTxBluetoothMic.disabled && fresh.txBtMicEnabled !== undefined) {
+            _txDraft.btMicEnabled = Boolean(fresh.txBtMicEnabled);
+            if (isAndroidApkEnvironment()) {
+              updateBtMicRouting();
+            }
+          }
+          updateAudioTxPresetUI();
+          return;
+        }
         localStorage.setItem(getTxPresetStorageKey("preset", activeAudioTxPresetId), JSON.stringify(fresh));
         applyAudioTxPreset(activeAudioTxPresetId, false);
       });
@@ -2194,9 +2550,12 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
       if (!window.micStream && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         try {
           const pfx = getTxPrefix();
-          const ns = localStorage.getItem(`${pfx}ns`) === "true";
-          const agc = localStorage.getItem(`${pfx}agc`) === "true";
-          const aec = localStorage.getItem(`${pfx}aec`) === "true";
+          const nsEl = document.getElementById("chkTxNoiseSuppression");
+          const agcEl = document.getElementById("chkTxBrowserAgc");
+          const aecEl = document.getElementById("chkTxEchoCancellation");
+          const ns = (_txModalOpen && nsEl) ? nsEl.checked : (localStorage.getItem(`${pfx}ns`) === "true");
+          const agc = (_txModalOpen && agcEl) ? agcEl.checked : (localStorage.getItem(`${pfx}agc`) === "true");
+          const aec = (_txModalOpen && aecEl) ? aecEl.checked : (localStorage.getItem(`${pfx}aec`) === "true");
           const isAndroidApp = isAndroidApkEnvironment();
           const audioConstraints = {
             echoCancellation: aec,
@@ -2206,14 +2565,14 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
 
           if (isAndroidApp) {
             // В Android APK маршрутизацией заведует AudioManager (Bluetooth SCO / CommunicationDevice)
-            const isBt = localStorage.getItem("proxdmr_tx_bt_mic") === "true";
-            const btId = localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "";
+            const isBt = (_txModalOpen && _txDraft) ? Boolean(_txDraft.btMicEnabled) : (localStorage.getItem("proxdmr_tx_bt_mic") === "true");
+            const btId = (_txModalOpen && _txDraft) ? (_txDraft.btMicSelectedId || "") : (localStorage.getItem("proxdmr_tx_bt_mic_selected_id") || "");
             if (window.AndroidBridge && typeof window.AndroidBridge.setBluetoothMicEnabled === "function") {
               window.AndroidBridge.setBluetoothMicEnabled(isBt, btId);
             }
           } else {
             // В веб-браузере используем явно выбранный пользователем микрофон из выпадающего списка
-            const browserMicId = localStorage.getItem("proxdmr_tx_browser_mic_id") || "";
+            const browserMicId = (_txModalOpen && _txDraft) ? (_txDraft.browserMicId || "") : (localStorage.getItem("proxdmr_tx_browser_mic_id") || "");
             if (browserMicId) {
               audioConstraints.deviceId = { ideal: browserMicId };
             }
@@ -2226,7 +2585,7 @@ import { pushNavState as _pushNavState, notifyNavClosed as _notifyNavClosed, sch
             });
           } catch (micErr) {
             console.warn("[AUDIO] getUserMedia with constraints failed, retrying with fallback audio:true", micErr);
-            if (!isAndroidApp) {
+            if (!isAndroidApp && !_txModalOpen) {
               localStorage.setItem("proxdmr_tx_browser_mic_id", "");
             }
             window.micStream = await navigator.mediaDevices.getUserMedia({

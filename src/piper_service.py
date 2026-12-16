@@ -656,7 +656,10 @@ class PiperService:
 
     def _get_or_load_voice(self, voice_id: str) -> Any:
         """Loads and caches the PiperVoice instance in memory."""
-        import piper.voice
+        try:
+            from piper_tts.voice import PiperVoice
+        except ImportError:
+            from piper.voice import PiperVoice
 
         with self._synth_lock:
             if voice_id in self._loaded_voices:
@@ -672,7 +675,7 @@ class PiperService:
                 raise FileNotFoundError(f"Piper voice model '{voice_id}' not found on disk")
 
             logger.info(f"[PIPER] Loading voice model '{voice_id}' from {onnx_path}...")
-            voice = piper.voice.PiperVoice.load(onnx_path, json_path)
+            voice = PiperVoice.load(onnx_path, json_path)
 
             # Limit ONNX runtime to 2 threads to prevent CPU starvation on Synology NAS
             try:
@@ -735,7 +738,10 @@ class PiperService:
             except Exception:
                 pass
 
-        import piper.config
+        try:
+            from piper_tts.config import SynthesisConfig
+        except ImportError:
+            from piper.config import SynthesisConfig
 
         with self._synth_lock:
             try:
@@ -749,7 +755,7 @@ class PiperService:
                 # Sample rate from model config (usually 22050 or 16000)
                 sample_rate = getattr(voice.config, "sample_rate", 22050)
 
-                syn_config = piper.config.SynthesisConfig(
+                syn_config = SynthesisConfig(
                     speaker_id=speaker_id,
                     length_scale=length_scale,
                     noise_scale=float(noise_scale),

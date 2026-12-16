@@ -258,6 +258,44 @@ class DMRVocoderDecoder:
             logger.debug(f"[VOCODER] Error decoding DMR burst on slot {slot}: {e}")
             return b"", []
 
+    def decode_ambe72_frames(self, ambe72_list: list, slot: int = 1) -> bytes:
+        """
+        Decodes a sequence of 72-bit (9-byte) AMBE+2 frames (e.g. 3 frames = 60ms DMR superframe)
+        into 8000 Hz 16-bit mono PCM (320 bytes per frame) via mbe_neo_decode_72.
+        """
+        if not self.is_ready or not self.lib or not ambe72_list:
+            return b""
+
+        ctx = self._slots.get(slot) or self._slots.get(1)
+        if not ctx:
+            return b""
+
+        pcm_all = bytearray()
+        last_s1 = None
+        last_s2 = None
+
+        for raw9 in ambe72_list:
+            if not raw9 or len(raw9) < 9:
+                pcm_all.extend(b"\x00" * 320)
+                last_s2, last_s1 = 0.0, 0.0
+                continue
+            c_buf = (ctypes.c_uint8 * 9).from_buffer_copy(bytes(raw9[:9]))
+            self.lib.mbe_neo_decode_72(
+                ctx,
+                c_buf,
+                self._out160,
+                ctypes.byref(self._meta_c)
+            )
+            pcm_all.extend(bytes(self._out160))
+            last_s2 = float(self._out160[158])
+            last_s1 = float(self._out160[159])
+
+        if last_s1 is not None:
+            self._last_sample_per_slot[slot] = last_s1
+            self._last_slope_per_slot[slot] = (last_s1 - last_s2) if last_s2 is not None else 0.0
+
+        return bytes(pcm_all)
+
     def decode_ysf_vd2(self, ambe49_list: list, slot: int = 1) -> Tuple[bytes, float]:
         """
         Decodes five 49-bit AMBE+2 vectors (100ms voice frame in VD mode 2)

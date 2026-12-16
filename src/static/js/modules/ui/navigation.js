@@ -86,20 +86,42 @@
       {
         id: "audioRxModal",
         close: () => {
-          const m = document.getElementById("audioRxModal");
-          if (m) {
-            m.classList.remove("active");
-            m.style.display = "";
+          if (typeof window.closeAudioRxModal === "function") {
+            window.closeAudioRxModal(false);
+          } else {
+            const m = document.getElementById("audioRxModal");
+            if (m) {
+              m.classList.remove("active");
+              m.style.display = "";
+            }
           }
         }
       },
       {
         id: "audioTxModal",
         close: () => {
-          const m = document.getElementById("audioTxModal");
-          if (m) {
-            m.classList.remove("active");
-            m.style.display = "";
+          if (typeof window.closeAudioTxModal === "function") {
+            window.closeAudioTxModal(false);
+          } else {
+            const m = document.getElementById("audioTxModal");
+            if (m) {
+              m.classList.remove("active");
+              m.style.display = "";
+            }
+          }
+        }
+      },
+      {
+        id: "ambeModal",
+        close: () => {
+          if (typeof window.closeAmbeModal === "function") {
+            window.closeAmbeModal(false);
+          } else {
+            const m = document.getElementById("ambeModal");
+            if (m) {
+              m.classList.remove("show", "active");
+              m.style.display = "none";
+            }
           }
         }
       }
@@ -108,11 +130,11 @@
     primaryModals.forEach(item => {
       if (item.id === exceptId) return;
       const el = document.getElementById(item.id);
-      if (el && (el.classList.contains("active") || el.style.display === "flex")) {
+      if (el && (el.classList.contains("active") || el.classList.contains("show") || el.style.display === "flex")) {
         try {
           item.close();
         } catch (_) {
-          el.classList.remove("active");
+          el.classList.remove("active", "show");
           el.style.display = "";
         }
       }
@@ -316,7 +338,7 @@
     const audioRxModalEl = document.getElementById("audioRxModal");
     if (audioRxModalEl && (audioRxModalEl.classList.contains("active") || audioRxModalEl.style.display === "flex")) {
       if (typeof window.closeAudioRxModal === "function") {
-        window.closeAudioRxModal();
+        window.closeAudioRxModal(fromPopstate);
       } else {
         audioRxModalEl.classList.remove("active");
         audioRxModalEl.style.display = "";
@@ -328,10 +350,22 @@
     const audioTxModalEl = document.getElementById("audioTxModal");
     if (audioTxModalEl && (audioTxModalEl.classList.contains("active") || audioTxModalEl.style.display === "flex")) {
       if (typeof window.closeAudioTxModal === "function") {
-        window.closeAudioTxModal();
+        window.closeAudioTxModal(fromPopstate);
       } else {
         audioTxModalEl.classList.remove("active");
         audioTxModalEl.style.display = "";
+        if (!fromPopstate) notifyNavClosed();
+      }
+      return true;
+    }
+
+    const ambeModalEl = document.getElementById("ambeModal");
+    if (ambeModalEl && (ambeModalEl.classList.contains("show") || ambeModalEl.classList.contains("active") || ambeModalEl.style.display === "flex")) {
+      if (typeof window.closeAmbeModal === "function") {
+        window.closeAmbeModal(fromPopstate);
+      } else {
+        ambeModalEl.classList.remove("show", "active");
+        ambeModalEl.style.display = "none";
         if (!fromPopstate) notifyNavClosed();
       }
       return true;

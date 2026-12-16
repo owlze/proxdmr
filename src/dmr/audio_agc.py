@@ -427,10 +427,8 @@ def process_rx_recording_pcm16(
 
     target_gain = 1.0
     if not agc_enabled:
-        target_gain = min(4.0, max(0.4, gain_mult / 2.5))
-        if chunk_peak > 0.001 and (chunk_peak * target_gain) > 1.05:
-            target_gain = max(0.4, min(target_gain, 1.05 / chunk_peak))
-        state.current_gain = target_gain
+        target_gain = 1.0
+        state.current_gain = 1.0
     else:
         chunk_rms = math.sqrt(sum_sq / num_samples)
         if not state.is_speech:
@@ -447,10 +445,11 @@ def process_rx_recording_pcm16(
 
         if state.is_speech:
             state.last_speech_time = agc_now
-            att_alpha = math.exp(-chunk_dur / 0.045)
-            dec_alpha = math.exp(-chunk_dur / 0.500)
+            is_fast_attack = state.initialized and (chunk_rms > state.envelope * 1.8)
+            att_alpha = math.exp(-chunk_dur / (0.012 if is_fast_attack else 0.045))
+            dec_alpha = math.exp(-chunk_dur / 0.250)
             if not state.initialized:
-                state.envelope = chunk_rms
+                state.envelope = max(chunk_rms, 0.025)
                 state.initialized = True
             elif chunk_rms > state.envelope:
                 state.envelope = att_alpha * state.envelope + (1.0 - att_alpha) * chunk_rms
@@ -479,13 +478,15 @@ def process_rx_recording_pcm16(
             else:
                 rel_alpha = math.exp(-chunk_dur / 0.500)
                 state.current_gain = rel_alpha * state.current_gain + (1.0 - rel_alpha) * 1.0
-                state.envelope = rel_alpha * state.envelope
+                state.envelope = rel_alpha * state.envelope + (1.0 - rel_alpha) * min(state.envelope, target_rms * 0.35)
+                if elapsed >= 1.2:
+                    state.initialized = False
                 target_gain = state.current_gain
             if chunk_peak > 0.001 and (chunk_peak * target_gain) > 0.96:
                 min_lin = 10.0 ** (min_gain_db / 20.0)
                 target_gain = max(min_lin, min(target_gain, 0.96 / chunk_peak))
 
-    start_gain = state.last_applied_gain
+    start_gain = (target_gain * 1.35) if (state.last_applied_gain > target_gain * 1.35) else state.last_applied_gain
     gain_step = (target_gain - start_gain) / num_samples
     curr_gain = start_gain
     out_ints = [0] * num_samples

@@ -6,8 +6,8 @@
 
 import { safeEscapeHtml, isoToEmoji, getLocalizedCountryName } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
-import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.614';
-import { ws } from '../network/ws.js?v=2.9.842';
+import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.857';
+import { ws } from '../network/ws.js?v=2.9.860';
 
 // Accessors for app functions and state
 const resolveHotspotId = (id) => (window.resolveHotspotId ? window.resolveHotspotId(id) : id);

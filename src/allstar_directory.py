@@ -27,13 +27,57 @@ logger = logging.getLogger("proxdmr.allstar_dir")
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 ASL_CACHE_FILE = DATA_DIR / "allstar_nodes_cache.json"
-ASL_ALLMON_URL = "http://allmondb.allstarlink.org/"
+ASL_ALLMON_URL = "https://allmondb.allstarlink.org/allmondb.php"
+ASL_ALLMON_FALLBACK_URL = "http://allmondb.allstarlink.org/"
+ASL_MAPDATA_URL = "https://stats.allstarlink.org/api/stats/mapData"
 ASL_KEYED_URL = "https://stats.allstarlink.org/stats/keyed"
-ASL_CACHE_TTL_SEC = 12 * 3600  # 12 hours (twice daily)
-KEYED_CACHE_TTL_SEC = 10.0     # 10 seconds cache for live keyed nodes table
-PROBE_CACHE_TTL_SEC = 300.0    # 5 minutes (node telemetry cache)
+ASL_CACHE_TTL_SEC = 12 * 3600         # 12 hours (twice daily scheduled sync)
+ALLMON_MIN_REFRESH_SEC = 900.0        # 15 minutes official AllmonDB CDN Cache Time
+MAPDATA_REFRESH_TTL_SEC = 6 * 3600    # 6 hours systematic mapData refresh
+STATS_NODE_MIN_INTERVAL_SEC = 2.2     # <= 27 req/min/IP (strictly under 30 req/min/IP limit)
+MAX_HTTP_STATS_PER_BATCH = 8          # cap single-batch stats queries so probe stays fast & safe
+KEYED_CACHE_TTL_SEC = 10.0            # 10 seconds cache for live keyed nodes table
+PROBE_CACHE_TTL_SEC = 300.0           # 5 minutes (node telemetry cache)
 CIRCUIT_BREAKER_COOLDOWN_SEC = 900.0  # 15 minutes
 USER_AGENT = "ProxDMR/1.0"
+
+
+def _clean_mapdata_frequency(raw_freq: str) -> str:
+    """Extracts valid amateur radio frequency in MHz (28..1300 MHz), ignoring free-text hub descriptions."""
+    s = (raw_freq or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"\b(\d{2,4}\.\d{2,5})(?:\s*([+-](?:\s*\d+(?:\.\d+)?)?))?", s)
+    if not m:
+        return ""
+    try:
+        mhz = float(m.group(1))
+        if not (28.0 <= mhz <= 1300.0):
+            return ""
+    except ValueError:
+        return ""
+    base = m.group(1)
+    shift = re.sub(r"\s+", "", m.group(2) or "")
+    return f"{base}{shift} MHz" if shift else f"{base} MHz"
+
+
+def _clean_mapdata_tone(raw_tone: str) -> str:
+    """Extracts valid CTCSS frequency (60..260 Hz) or DCS code, ignoring free-text slogans."""
+    s = (raw_tone or "").strip()
+    if not s:
+        return ""
+    m_dcs = re.search(r"\b(?:DCS[\s-]*)?D?(\d{3})([NI])?\b", s, re.I)
+    if m_dcs and ("D" in s.upper()):
+        return f"D{m_dcs.group(1)}{(m_dcs.group(2) or 'N').upper()}"
+    m_hz = re.match(r"^(?:PL\s*|CTCSS\s*)?(\d{2,3}(?:\.\d{1,2})?)\s*(?:HZ)?$", s, re.I)
+    if m_hz:
+        try:
+            hz = float(m_hz.group(1))
+            if 60.0 <= hz <= 260.0:
+                return f"{hz:.1f} Hz"
+        except ValueError:
+            pass
+    return ""
 
 CURATED_POPULAR_NODES = [
     {"node": "1999", "callsign": "PARROT", "name": "Parrot Echo", "location": "Parrot Echo Repeater (audio & mic test)", "country": "LOCAL", "flag": "🦜"},
@@ -154,6 +198,10 @@ class AllStarDirectoryManager:
         self._nodes: List[Dict[str, Any]] = list(CURATED_POPULAR_NODES)
         self._node_index: Dict[str, Dict[str, Any]] = {n["node"]: n for n in CURATED_POPULAR_NODES}
         self._last_loaded_ts: float = 0.0
+        self._last_network_sync_ts: float = 0.0
+        self._last_mapdata_sync_ts: float = 0.0
+        self._last_sync_throttled: bool = False
+        self._last_single_stats_req_ts: float = 0.0
         self._source: str = "builtin"
         self._updating: bool = False
         self._probe_cache: Dict[str, Dict[str, Any]] = {}
@@ -176,10 +224,20 @@ class AllStarDirectoryManager:
             self._keyed_lock = asyncio.Lock()
         return self._keyed_lock
 
+    def get_sync_cooldown_remaining(self) -> int:
+        if self._last_network_sync_ts <= 0 or len(self._nodes) <= 100:
+            return 0
+        rem = ALLMON_MIN_REFRESH_SEC - (time.time() - self._last_network_sync_ts)
+        return max(0, int(round(rem))) if rem > 0 else 0
+
     def get_stats(self) -> Dict[str, Any]:
+        with_geo = sum(1 for n in self._nodes if n.get("lat") is not None and n.get("lon") is not None)
         return {
             "total": len(self._nodes),
+            "with_geo": with_geo,
             "last_sync": int(self._last_loaded_ts),
+            "last_mapdata_sync": int(self._last_mapdata_sync_ts),
+            "cooldown_sec": self.get_sync_cooldown_remaining(),
             "source": self._source
         }
 
@@ -222,22 +280,119 @@ class AllStarDirectoryManager:
         except Exception as e:
             logger.error(f"[ASL-DIR] Failed to write cache: {e}")
 
-    def _download_and_parse(self) -> List[Dict[str, Any]]:
+    def _download_mapdata_sync(self) -> Dict[str, Dict[str, Any]]:
+        """Downloads and parses https://stats.allstarlink.org/api/stats/mapData (lat, lon, frequency, ctcss)."""
+        import gzip
+        import ssl
         req = urllib.request.Request(
-            ASL_ALLMON_URL,
-            headers={"User-Agent": USER_AGENT}
+            ASL_MAPDATA_URL,
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            content = resp.read().decode("utf-8", errors="replace")
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+            raw = resp.read()
+            if resp.headers.get("Content-Encoding") == "gzip":
+                raw = gzip.decompress(raw)
+            content = raw.decode("utf-8", errors="replace")
+
+        geo_map: Dict[str, Dict[str, Any]] = {}
+        for line in content.splitlines():
+            cols = line.split("\t")
+            if len(cols) < 4:
+                continue
+            n_str = cols[0].strip()
+            if not n_str or not n_str.isdigit():
+                continue
+            lat_val: Optional[float] = None
+            lon_val: Optional[float] = None
+            try:
+                lt = float(cols[2].strip())
+                ln = float(cols[3].strip())
+                if -90.0 <= lt <= 90.0 and -180.0 <= ln <= 180.0 and not (abs(lt) < 0.001 and abs(ln) < 0.001):
+                    lat_val = round(lt, 5)
+                    lon_val = round(ln, 5)
+            except (ValueError, IndexError):
+                pass
+            raw_loc = cols[4].strip() if len(cols) > 4 else ""
+            freq_clean = _clean_mapdata_frequency(cols[5] if len(cols) > 5 else "")
+            tone_clean = _clean_mapdata_tone(cols[6] if len(cols) > 6 else "")
+            if lat_val is not None or freq_clean or tone_clean or raw_loc:
+                geo_map[n_str] = {
+                    "lat": lat_val,
+                    "lon": lon_val,
+                    "frequency": freq_clean,
+                    "ctcss": tone_clean,
+                    "map_location": raw_loc,
+                }
+        return geo_map
+
+    def _apply_mapdata_to_nodes(self, nodes_list: List[Dict[str, Any]], geo_map: Dict[str, Dict[str, Any]]) -> int:
+        if not geo_map:
+            return 0
+        enriched_count = 0
+        for item in nodes_list:
+            n_str = str(item.get("node") or "").strip()
+            g = geo_map.get(n_str)
+            if not g:
+                continue
+            if g.get("lat") is not None and g.get("lon") is not None:
+                item["lat"] = g["lat"]
+                item["lon"] = g["lon"]
+            if g.get("frequency"):
+                item["frequency"] = g["frequency"]
+            elif not item.get("frequency"):
+                # Try extracting frequency if AllmonDB description itself carried one
+                item["frequency"] = _clean_mapdata_frequency(item.get("name", ""))
+            if g.get("ctcss"):
+                item["ctcss"] = g["ctcss"]
+            if not item.get("location") and g.get("map_location"):
+                item["location"] = g["map_location"]
+            enriched_count += 1
+        return enriched_count
+
+    def _download_and_parse(self) -> List[Dict[str, Any]]:
+        import gzip
+        import ssl
+        content = ""
+        last_err = None
+        for url_candidate in (ASL_ALLMON_URL, ASL_ALLMON_FALLBACK_URL):
+            try:
+                req = urllib.request.Request(
+                    url_candidate,
+                    headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}
+                )
+                ctx = ssl.create_default_context() if url_candidate.startswith("https://") else None
+                with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+                    raw = resp.read()
+                    if resp.headers.get("Content-Encoding") == "gzip":
+                        raw = gzip.decompress(raw)
+                    content = raw.decode("utf-8", errors="replace")
+                if content and "|" in content:
+                    break
+            except Exception as exc:
+                last_err = exc
+                logger.warning(f"[ASL-DIR] Fetch attempt failed for {url_candidate}: {exc}")
+
+        if not content:
+            raise RuntimeError(f"Unable to fetch AllmonDB: {last_err}")
 
         lines = content.splitlines()
         parsed = []
         seen = set()
 
+        # Preserve previously cached geo/freq/tone metadata across refreshes if mapData is temporarily throttled
+        prev_index = self._node_index or {}
+
         # Add curated nodes first
         for cn in CURATED_POPULAR_NODES:
-            parsed.append(cn)
-            seen.add(cn["node"])
+            c_copy = dict(cn)
+            old_c = prev_index.get(c_copy["node"])
+            if old_c:
+                for k_extra in ("frequency", "ctcss", "lat", "lon"):
+                    if old_c.get(k_extra) is not None and k_extra not in c_copy:
+                        c_copy[k_extra] = old_c[k_extra]
+            parsed.append(c_copy)
+            seen.add(c_copy["node"])
 
         for l in lines:
             parts = l.strip().split("|")
@@ -252,42 +407,90 @@ class AllStarDirectoryManager:
                 loc = parts[3].strip() if len(parts) > 3 else ""
                 country, flag = detect_country_flag(call, loc, n_str)
                 name = desc if desc else (f"{call} Repeater" if call else f"Node {n_str}")
+                old_entry = prev_index.get(n_str) or {}
+                freq_from_desc = _clean_mapdata_frequency(desc)
                 item = {
                     "node": n_str,
                     "callsign": call,
                     "name": name,
                     "location": loc or desc,
                     "country": country,
-                    "flag": flag
+                    "flag": flag,
+                    "frequency": old_entry.get("frequency") or freq_from_desc or "",
+                    "ctcss": old_entry.get("ctcss") or "",
+                    "lat": old_entry.get("lat"),
+                    "lon": old_entry.get("lon"),
                 }
                 parsed.append(item)
                 seen.add(n_str)
         return parsed
 
+    async def refresh_mapdata(self, force: bool = False) -> int:
+        """Systematically refreshes repeater GPS coordinates, frequencies, and CTCSS tones from stats/mapData."""
+        now = time.time()
+        # Respect Stats API 1 req/min/IP limit and CDN friendliness (min 120s even on force)
+        min_gap = 120.0 if force else MAPDATA_REFRESH_TTL_SEC
+        if self._last_mapdata_sync_ts > 0 and (now - self._last_mapdata_sync_ts) < min_gap:
+            return 0
+        try:
+            geo_map = await asyncio.to_thread(self._download_mapdata_sync)
+            if geo_map:
+                cnt = self._apply_mapdata_to_nodes(self._nodes, geo_map)
+                self._node_index = {n["node"]: n for n in self._nodes}
+                self._last_mapdata_sync_ts = time.time()
+                await asyncio.to_thread(self._save_cache)
+                logger.info(f"[ASL-DIR] Enriched {cnt} AllStarLink nodes with GPS/Freq/CTCSS from stats/mapData")
+                return cnt
+        except Exception as e:
+            logger.warning(f"[ASL-DIR] stats/mapData refresh warning: {e}")
+        return 0
+
     async def fetch_nodes(self, force: bool = False) -> List[Dict[str, Any]]:
+        self._last_sync_throttled = False
         if self._updating:
             return self._nodes
 
         now = time.time()
-        # If cache exists and fresh, and not forced, use it
-        if not force and len(self._nodes) > 100 and (now - self._last_loaded_ts) < ASL_CACHE_TTL_SEC:
-            return self._nodes
+        # Try loading from disk first if memory holds only builtin curated nodes
+        if len(self._nodes) <= len(CURATED_POPULAR_NODES):
+            self._load_cache()
 
-        # Try loading from disk if memory is empty
-        if not force and len(self._nodes) <= len(CURATED_POPULAR_NODES):
-            if self._load_cache():
-                if (now - self._last_loaded_ts) < ASL_CACHE_TTL_SEC:
-                    return self._nodes
+        has_cached_geo = any(n.get("lat") is not None for n in self._nodes[:200])
+
+        # Enforce official AllStarLink 15-minute (900s) CDN cooldown even when force=True!
+        if force and self._last_network_sync_ts > 0 and len(self._nodes) > 100:
+            if (now - self._last_network_sync_ts) < ALLMON_MIN_REFRESH_SEC:
+                self._last_sync_throttled = True
+                logger.info(
+                    f"[ASL-DIR] Manual sync throttled by 15m AllmonDB CDN policy ({self.get_sync_cooldown_remaining()}s remaining)"
+                )
+                if not has_cached_geo:
+                    await self.refresh_mapdata(force=True)
+                return self._nodes
+
+        # If cache exists and is fresh, and not forced, reuse it (backfilling mapData once if geo is missing)
+        if not force and len(self._nodes) > 100 and (now - self._last_loaded_ts) < ASL_CACHE_TTL_SEC:
+            if not has_cached_geo and self._last_mapdata_sync_ts == 0.0:
+                asyncio.create_task(self.refresh_mapdata(force=True))
+            return self._nodes
 
         self._updating = True
         try:
             logger.info(f"[ASL-DIR] Fetching AllStarLink database from {ASL_ALLMON_URL}...")
             parsed = await asyncio.to_thread(self._download_and_parse)
             if len(parsed) > 100:
+                try:
+                    geo_map = await asyncio.to_thread(self._download_mapdata_sync)
+                    if geo_map:
+                        self._apply_mapdata_to_nodes(parsed, geo_map)
+                        self._last_mapdata_sync_ts = time.time()
+                except Exception as map_err:
+                    logger.warning(f"[ASL-DIR] Optional mapData enrichment skipped during sync: {map_err}")
                 self._nodes = parsed
                 self._node_index = {n["node"]: n for n in parsed}
                 self._last_loaded_ts = time.time()
-                self._source = "allmondb.allstarlink.org"
+                self._last_network_sync_ts = self._last_loaded_ts
+                self._source = "allmondb.allstarlink.org (HTTPS)"
                 await asyncio.to_thread(self._save_cache)
                 logger.info(f"[ASL-DIR] Successfully synchronized {len(self._nodes)} AllStarLink nodes")
         except Exception as e:
@@ -300,7 +503,7 @@ class AllStarDirectoryManager:
         return self._nodes
 
     def get_node_info(self, node: str, fallback_callsign: str = "", fallback_location: str = "") -> Dict[str, Any]:
-        """Returns normalized node information with flag, callsign, and extracted city name."""
+        """Returns normalized node information with flag, callsign, extracted city, frequency, CTCSS, and GPS."""
         if not self._node_index:
             self._load_cache()
         n_str = str(node or "").strip()
@@ -309,7 +512,6 @@ class AllStarDirectoryManager:
         info = self._node_index.get(n_str)
         if info:
             loc = (info.get("location") or fb_loc or info.get("name") or "").strip()
-            # Clean city: take first segment before comma or slash
             city = loc.split(",")[0].split("/")[0].strip() if loc else ""
             call = info.get("callsign") or fb_call or f"Node {n_str}"
             flag = info.get("flag") or "🌐"
@@ -326,19 +528,29 @@ class AllStarDirectoryManager:
                 "city": city,
                 "country": country,
                 "flag": flag,
+                "frequency": info.get("frequency") or "",
+                "ctcss": info.get("ctcss") or "",
+                "lat": info.get("lat"),
+                "lon": info.get("lon"),
             }
 
-        # Fallback if node not in global directory
-        country, flag = detect_country_flag(fb_call, fb_loc, n_str) if (fb_call or fb_loc) else ("INT", "🌐")
+        # Fallback if node not in global directory (including incoming AppAuth callsign)
+        is_callsign_peer = bool(n_str and not n_str.isdigit())
+        eff_call = fb_call or (n_str if is_callsign_peer else f"Node {n_str}")
+        country, flag = detect_country_flag(eff_call, fb_loc, n_str) if (fb_call or fb_loc or is_callsign_peer) else ("INT", "🌐")
         fb_city = fb_loc.split(",")[0].split("/")[0].strip() if fb_loc else ""
         return {
             "node": n_str,
-            "callsign": fb_call or f"Node {n_str}",
-            "name": fb_loc or fb_call or f"Node {n_str}",
+            "callsign": eff_call,
+            "name": fb_loc or eff_call,
             "location": fb_loc,
             "city": fb_city,
             "country": country,
             "flag": flag,
+            "frequency": "",
+            "ctcss": "",
+            "lat": None,
+            "lon": None,
         }
 
     def get_nodes_by_callsign(self, callsign: str) -> List[Dict[str, Any]]:
@@ -731,8 +943,17 @@ class AllStarDirectoryManager:
         # Large batch (> 20 nodes, e.g. directory search) or circuit broken: skip HTTP stats completely
         fetch_http_stats = (len(nodes_to_probe) <= 20) and (not is_circuit_broken)
 
+        # Build quick lookup from fresh live _keyed_cache (< 30s) for zero-cost live keyed status
+        live_keyed_lookup: Dict[str, Dict[str, Any]] = {}
+        if self._keyed_cache and (now - self._keyed_cache_ts) < 30.0:
+            for k_it in self._keyed_cache:
+                kn = str(k_it.get("node") or "").strip()
+                if kn:
+                    live_keyed_lookup[kn] = k_it
+
         # Step 1 & 2: DNS TXT + IAX2 POKE in parallel
         async def _probe_reachability(n_str: str) -> Dict[str, Any]:
+            dir_meta = self.get_node_info(n_str)
             if n_str in ("1999", "9998", "9999"):
                 return {
                     "node": n_str,
@@ -744,6 +965,10 @@ class AllStarDirectoryManager:
                     "traffic_level": "low",
                     "tx_duty_pct": 0.0,
                     "keyups_per_hour": 0.0,
+                    "frequency": "",
+                    "ctcss": "",
+                    "lat": None,
+                    "lon": None,
                     "checked_at": int(now),
                     "checked_stats": True,
                 }
@@ -755,16 +980,22 @@ class AllStarDirectoryManager:
                 pong, rtt_ms = await asyncio.to_thread(self._iax_poke, ip, port)
 
             online = bool(dns_found or pong)
+            k_live = live_keyed_lookup.get(n_str)
+            init_links = int(k_live.get("public_links_count") or 0) if k_live else 0
             return {
                 "node": n_str,
                 "online": online,
                 "pong": pong,
                 "rtt_ms": rtt_ms if pong else 0,
-                "links_count": 0,
-                "keyed": False,
-                "traffic_level": "offline" if not online else "low",
+                "links_count": init_links,
+                "keyed": bool(k_live),
+                "traffic_level": "offline" if not online else ("live" if k_live else "low"),
                 "tx_duty_pct": 0.0,
                 "keyups_per_hour": 0.0,
+                "frequency": dir_meta.get("frequency") or "",
+                "ctcss": dir_meta.get("ctcss") or "",
+                "lat": dir_meta.get("lat"),
+                "lon": dir_meta.get("lon"),
                 "checked_at": int(now),
                 "checked_stats": False,
             }
@@ -773,8 +1004,10 @@ class AllStarDirectoryManager:
         node_map = {r["node"]: r for r in reach_results}
 
         # Step 3: For matrix buttons (<= 20 nodes), serialize all stats.allstarlink.org HTTP requests globally
+        # strictly enforcing >= 2.2s between requests (<= 27 req/min/IP, well below official 30 req/min/IP limit!)
         if fetch_http_stats:
             async with self._get_stats_http_lock():
+                http_queries_done = 0
                 for n_str in nodes_to_probe:
                     item = node_map[n_str]
                     if not item["online"]:
@@ -790,11 +1023,20 @@ class AllStarDirectoryManager:
                                 item[k_f] = cached_entry[k_f]
                         continue
 
+                    if http_queries_done >= MAX_HTTP_STATS_PER_BATCH:
+                        continue
+
+                    elapsed_since_last = time.monotonic() - self._last_single_stats_req_ts
+                    if self._last_single_stats_req_ts > 0 and elapsed_since_last < STATS_NODE_MIN_INTERVAL_SEC:
+                        await asyncio.sleep(STATS_NODE_MIN_INTERVAL_SEC - elapsed_since_last)
+
+                    self._last_single_stats_req_ts = time.monotonic()
+                    http_queries_done += 1
                     st = await asyncio.to_thread(self._fetch_stats, n_str)
                     if st:
                         linked = st.get("linkedNodes") or st.get("links") or []
                         links_count = len(linked) if isinstance(linked, list) else 0
-                        keyed = bool(st.get("keyed"))
+                        keyed = bool(st.get("keyed")) or bool(live_keyed_lookup.get(n_str))
                         uptime_sec = max(1, int(st.get("apprptuptime") or 0))
                         tx_sec = max(0, int(st.get("totaltxtime") or 0))
                         keyups = max(0, int(st.get("totalkeyups") or 0))
@@ -821,9 +1063,15 @@ class AllStarDirectoryManager:
                         item["traffic_level"] = traffic_level
                         item["checked_stats"] = True
 
-                    await asyncio.sleep(0.45)
-
         for n_str, res in node_map.items():
+            # Do not overwrite previously cached checked_stats metrics if this batch deferred HTTP stats for n_str
+            prev_c = self._probe_cache.get(n_str)
+            if not res.get("checked_stats") and prev_c and prev_c.get("checked_stats"):
+                for k_f in ("links_count", "tx_duty_pct", "keyups_per_hour", "checked_stats"):
+                    if k_f in prev_c:
+                        res[k_f] = prev_c[k_f]
+                if not res.get("keyed") and prev_c.get("traffic_level") in ("high", "medium"):
+                    res["traffic_level"] = prev_c["traffic_level"]
             self._probe_cache[n_str] = res
             self._probe_cache_ts[n_str] = now
             results[n_str] = res

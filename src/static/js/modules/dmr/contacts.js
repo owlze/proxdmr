@@ -7,11 +7,24 @@
 
 import { escapeHtml, attachTgLivePreview, isoToEmoji, getLocalizedCountryName } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
-import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.614';
+import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.857';
 import { resolveHotspotId } from '../core/state.js?v=2.9.698';
-import { getServerCollectionValue, hasServerCollectionKey, setServerCollectionKey, deleteServerCollectionKey } from '../settings/sync.js?v=2.9.841';
 
 // Safe window helper bridges
+const getServerCollectionValue = (...args) =>
+  (typeof window !== "undefined" && typeof window.getServerCollectionValue === "function")
+    ? window.getServerCollectionValue(...args)
+    : undefined;
+const hasServerCollectionKey = (...args) =>
+  Boolean(typeof window !== "undefined" && typeof window.hasServerCollectionKey === "function" && window.hasServerCollectionKey(...args));
+const setServerCollectionKey = (...args) =>
+  (typeof window !== "undefined" && typeof window.setServerCollectionKey === "function")
+    ? window.setServerCollectionKey(...args)
+    : undefined;
+const deleteServerCollectionKey = (...args) =>
+  (typeof window !== "undefined" && typeof window.deleteServerCollectionKey === "function")
+    ? window.deleteServerCollectionKey(...args)
+    : undefined;
 
 function getHotspotDisplayName(hid) {
   if (typeof window !== "undefined" && typeof window.getHotspotDisplayName === "function") {
@@ -6682,8 +6695,18 @@ export function initContactsManager() {
               badge.textContent = Number(total).toLocaleString();
             }
             if (typeof showToast === "function") {
-              const msg = window.t ? window.t("contacts.asl_db_updated_toast", { count: Number(total).toLocaleString() }, `✅ База AllStarLink обновлена: ${Number(total).toLocaleString()} узлов`) : `✅ База AllStarLink обновлена: ${Number(total).toLocaleString()} узлов`;
-              showToast(msg, "info", 3000);
+              let msg;
+              if (data.throttled) {
+                const mins = Math.max(1, Math.ceil(Number(data.cooldown_sec || 60) / 60));
+                msg = window.t
+                  ? window.t("contacts.asl_db_cooldown_toast", { count: Number(total).toLocaleString(), mins }, `ℹ️ База AllStarLink уже актуальна (${Number(total).toLocaleString()} узлов, кэш CDN ещё ~${mins} мин)`)
+                  : `ℹ️ База AllStarLink уже актуальна (${Number(total).toLocaleString()} узлов, кэш CDN ещё ~${mins} мин)`;
+              } else {
+                msg = window.t
+                  ? window.t("contacts.asl_db_updated_toast", { count: Number(total).toLocaleString() }, `✅ База AllStarLink обновлена: ${Number(total).toLocaleString()} узлов`)
+                  : `✅ База AllStarLink обновлена: ${Number(total).toLocaleString()} узлов`;
+              }
+              showToast(msg, "info", 3200);
             }
             const inp = document.getElementById("aslNodeSearchInput");
             renderAllStarNodesList(inp ? inp.value : "");

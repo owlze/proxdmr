@@ -1,10 +1,15 @@
 import { getCountryInfo, getCallCountryInfo, getFlagBadgeHtml, formatCallerDisplay, formatHistoryTime, updateFlagElement, getNetworkRawTgName, renderTgTextHtml } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
-import {
-  DEFAULT_ROGER_BEEP_PATTERN,
-  playLocalRogerBeep,
-  stopLocalRogerBeep
-} from '../ptt/tot.js?v=2.9.542';
+
+const DEFAULT_ROGER_BEEP_PATTERN = "600-110-33, 840-50-15";
+const playLocalRogerBeep = (...args) =>
+  (typeof window !== "undefined" && typeof window.playLocalRogerBeep === "function")
+    ? window.playLocalRogerBeep(...args)
+    : Promise.resolve();
+const stopLocalRogerBeep = (...args) =>
+  (typeof window !== "undefined" && typeof window.stopLocalRogerBeep === "function")
+    ? window.stopLocalRogerBeep(...args)
+    : undefined;
 
 
 export   class RecordingsManager {
@@ -1445,8 +1450,22 @@ export   class RecordingsManager {
       }
 
       const s = window.transcriberSettings || {};
-      const engine = s.tts_engine || "gemini";
-      const model = s.tts_model || "gemini-3.1-flash-tts-preview";
+      const engine = s.tts_engine || "piper";
+      const model = (engine === "groq") ? (s.tts_model || "canopylabs/orpheus-v1-english") : (s.tts_model || "");
+      if (engine === "gemini" && !model) {
+        showToast(
+          window.t
+            ? window.t(
+                "transcriber.gemini_tts_model_required",
+                {},
+                "⚠️ Выберите модель Gemini TTS (обновите список моделей). Рекомендуем: gemini-3.8-flash-lite-tts или gemini-3.8-flash-tts."
+              )
+            : "⚠️ Выберите модель Gemini TTS (обновите список моделей). Рекомендуем: gemini-3.8-flash-lite-tts или gemini-3.8-flash-tts.",
+          6000
+        );
+        this.updateTtsButtonState(false);
+        return;
+      }
       const voice = s.tts_voice || "auto";
       const speed = 1.1;
       const targetLang = (s.target_lang && s.target_lang !== "none") ? s.target_lang : "ru";

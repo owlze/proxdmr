@@ -5,9 +5,21 @@
  */
 
 import { showCenterHudToast, showToast } from "../core/toast.js?v=2.9.699";
-import { scheduleSyncClientSettings } from "../settings/sync.js?v=2.9.841";
+import { scheduleSyncClientSettings } from "../core/state.js?v=2.9.698";
 import { updateHotspotCardMuteUI, updateHotspotCardPanUI } from "./routing.js?v=2.9.841";
-import { renderHotspotsList, renderHotspotSelect, switchActiveHotspot } from "../dmr/hotspots.js?v=2.9.842";
+
+const renderHotspotsList = (...args) =>
+  (typeof window !== "undefined" && typeof window.renderHotspotsList === "function")
+    ? window.renderHotspotsList(...args)
+    : undefined;
+const renderHotspotSelect = (...args) =>
+  (typeof window !== "undefined" && typeof window.renderHotspotSelect === "function")
+    ? window.renderHotspotSelect(...args)
+    : undefined;
+const switchActiveHotspot = (...args) =>
+  (typeof window !== "undefined" && typeof window.switchActiveHotspot === "function")
+    ? window.switchActiveHotspot(...args)
+    : undefined;
 
 let muteClickTimer = null;
 let lastMuteClickTime = 0;
@@ -944,6 +956,24 @@ export function setHotspotAgc(hid, enabled) {
   localStorage.setItem("proxdmr_agc", boolVal ? "true" : "false");
   localStorage.setItem("proxdmr_agc_default", boolVal ? "true" : "false");
 
+  // Sync agcEnable inside active RX preset so reload / AudioRX modal never reverts this toggle
+  try {
+    const hsList = getCurrentHotspots();
+    const cid = resolveHotspotId(hid);
+    const hs = (hsList || []).find(h => String(h.id) === cid || String(h.id) === String(hid));
+    const isAsl = Boolean(hs && String(hs.network_type || "").toLowerCase() === "allstar");
+    const prefix = isAsl ? "proxdmr_asl_audio_rx" : "proxdmr_audio_rx";
+    const activePid = localStorage.getItem(`${prefix}_active_preset`) || "1";
+    const presetKey = `${prefix}_preset_${activePid}`;
+    let pObj = {};
+    const raw = localStorage.getItem(presetKey);
+    if (raw) {
+      try { pObj = JSON.parse(raw) || {}; } catch (_) { pObj = {}; }
+    }
+    pObj.agcEnable = boolVal;
+    localStorage.setItem(presetKey, JSON.stringify(pObj));
+  } catch (_) {}
+
   // Send to backend (global AGC toggle)
   const ws = getWs();
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -961,6 +991,9 @@ export function setHotspotAgc(hid, enabled) {
   const ap = getAudioPlayer();
   if (ap && typeof ap.setRxAgcConfig === "function") {
     ap.setRxAgcConfig({ enabled: boolVal });
+  }
+  if (typeof window !== "undefined" && typeof window.updateAgcUI === "function") {
+    try { window.updateAgcUI(); } catch (_) {}
   }
   scheduleSyncClientSettings(0);
 }

@@ -155,6 +155,11 @@ class StressService:
 
             if accentor is not None:
                 self._accentors[lang_code] = accentor
+                try:
+                    import memguard
+                    memguard.notify_model_loaded(f"silero-stress:{lang_code}")
+                except Exception:
+                    pass
                 logger.info(f"[STRESS] Accentor for '{lang_code}' loaded successfully.")
                 return accentor
         except Exception as e:

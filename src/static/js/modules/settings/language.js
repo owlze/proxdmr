@@ -1,6 +1,6 @@
-import { refreshAllCardsBmBanner } from '../dmr/bm-banner.js?v=2.9.842';
-import { currentBmStatus, updateBmStatus } from '../dmr/bm-status.js?v=2.9.842';
-import { renderHotspotsList } from '../dmr/hotspots.js?v=2.9.842';
+import { refreshAllCardsBmBanner } from '../dmr/bm-banner.js?v=2.9.863';
+import { currentBmStatus, updateBmStatus } from '../dmr/bm-status.js?v=2.9.864';
+import { renderHotspotsList } from '../dmr/hotspots.js?v=2.9.864';
 
 /**
  * Language Selector & i18n Localization Engine Module

@@ -38,7 +38,7 @@ class ServerTxDsp:
         self.eq_low: float = 0.0          # dB (-15..+12 dB, 240 Hz Low-shelf)
         self.eq_mid: float = 0.0          # dB (-12..+12 dB, 1100 Hz Peaking)
         self.eq_high: float = 0.0         # dB (-10..+10 dB, 3200 Hz High-shelf)
-        self.mic_gain_db: float = 0.0     # dB (0..+12 dB)
+        self.mic_gain_db: float = 0.0     # dB (-15..+15 dB)
         self.dsp_agc_enabled: bool = False
 
         # Internal multipliers
@@ -52,12 +52,12 @@ class ServerTxDsp:
         self.presence_filter = BiquadFilter()
         self.high_filter = BiquadFilter()
 
-        # Dedicated Server AGC instance for microphone audio (calibrated for TX crest factor)
+        # Dedicated Server AGC instance for microphone audio (calibrated to DMR AMBE+2 nominal -15.6 dBFS)
         self.agc = ServerAudioAgc()
         self.agc.enabled = False
         self.agc.set_profile("standard")
-        self.agc.target_rms = 3200.0
-        self.agc.peak_ceiling = 23500.0
+        self.agc.target_rms = 5400.0
+        self.agc.peak_ceiling = 26000.0
 
         self._update_dsp_nodes()
 
@@ -134,7 +134,7 @@ class ServerTxDsp:
                 self.eq_high = val
                 changed = True
         if mic_gain is not None:
-            val = max(0.0, min(12.0, float(mic_gain)))
+            val = max(-15.0, min(15.0, float(mic_gain)))
             if abs(val - self.mic_gain_db) > 0.05:
                 self.mic_gain_db = val
                 changed = True

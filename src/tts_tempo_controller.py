@@ -248,6 +248,74 @@ def time_stretch_wav_wsola(wav_bytes: bytes, speed: float) -> bytes:
         return wav_bytes
 
 
+def normalize_tts_wav_loudness(
+    wav_bytes: bytes,
+    target_rms: float = 0.20,
+    min_gain: float = 0.25,
+    max_gain: float = 5.0,
+    soft_knee: float = 0.84,
+    ceiling: float = 0.96,
+) -> bytes:
+    """
+    Normalizes active speech loudness of a 16-bit mono PCM WAV to a consistent
+    target RMS (~ -14.0 dBFS at target_rms=0.20) with relative silence gating
+    and transparent C1 tanh soft-knee peak protection (ceiling ~ -0.35 dBFS).
+    Idempotent within +/-0.5 dB; returns original bytes on unsupported format.
+    """
+    if np is None or not wav_bytes or len(wav_bytes) < 44:
+        return wav_bytes
+    decoded = read_wav_pcm16(wav_bytes)
+    if decoded is None:
+        return wav_bytes
+    samples, sr = decoded
+    n = samples.size
+    if n < 64:
+        return wav_bytes
+
+    try:
+        frame_len = max(1, int(round(sr * 0.020)))  # 20 ms analysis frames
+        n_frames = n // frame_len
+        if n_frames >= 2:
+            framed = samples[: n_frames * frame_len].reshape(n_frames, frame_len)
+            frame_powers = np.mean(framed.astype(np.float64) ** 2, axis=1)
+            frame_rms = np.sqrt(frame_powers)
+            max_frame_rms = float(np.max(frame_rms))
+            if max_frame_rms < 0.010:
+                return wav_bytes
+            gate = max(0.015, max_frame_rms * 0.15)
+            active_powers = frame_powers[frame_rms >= gate]
+            if active_powers.size == 0:
+                return wav_bytes
+            active_rms = float(np.sqrt(np.mean(active_powers)))
+        else:
+            active_samples = samples[np.abs(samples) >= 0.015]
+            if active_samples.size == 0:
+                return wav_bytes
+            active_rms = float(np.sqrt(np.mean(active_samples.astype(np.float64) ** 2)))
+
+        if not math.isfinite(active_rms) or active_rms < 1e-4:
+            return wav_bytes
+
+        gain = max(float(min_gain), min(float(max_gain), float(target_rms) / active_rms))
+        peak = float(np.max(np.abs(samples)))
+        if 0.94 <= gain <= 1.06 and peak <= ceiling:
+            return wav_bytes
+
+        scaled = samples * np.float32(gain)
+        abs_s = np.abs(scaled)
+        over = abs_s > soft_knee
+        if np.any(over):
+            headroom = max(0.02, float(ceiling) - float(soft_knee))
+            excess = abs_s[over] - soft_knee
+            shaped = soft_knee + headroom * np.tanh(excess / headroom)
+            scaled[over] = np.sign(scaled[over]) * shaped
+
+        return write_wav_pcm16(scaled, sr)
+    except Exception as e:
+        logger.debug(f"[TTS_TEMPO] Loudness normalization fallback ({e})")
+        return wav_bytes
+
+
 class TtsTempoController:
     """
     Dual-loop adaptive speech-tempo controller for live amateur radio TTS.

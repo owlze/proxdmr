@@ -325,19 +325,34 @@ class BMPingService:
                 asl_loss = 0.0
 
                 if target_node_str and target_node_str not in ("0", "1999", "9998", "9999"):
-                    try:
-                        from asl_container_manager import asl_container_mgr
-                        uid = str(hs.get("user_id") or 1)
-                        own_n = str(hs.get("allstar_node") or "1999")
-                        # 1. Запрос живого UDP VoIP RTT и netstats из Asterisk (IAX2 netstats)
-                        netstats = asl_container_mgr.get_node_netstats(uid, own_n)
-                        node_stat = netstats.get(target_node_str) if isinstance(netstats, dict) else None
-                        if node_stat and node_stat.get("rtt") is not None:
-                            asl_rtt = round(float(node_stat["rtt"]))
-                            asl_loss = float(node_stat.get("loss_pct", 0.0))
-                        asl_host = asl_container_mgr.lookup_node_ip(uid, own_n, target_node_str)
-                    except Exception:
-                        pass
+                    asl_mode_p = str(hs.get("allstar_mode") or "node").strip().lower()
+                    if asl_mode_p == "appauth":
+                        cl_rtt = float(hs.get("asl_client_rtt") or 0.0)
+                        if cl_rtt > 0:
+                            asl_rtt = round(cl_rtt)
+                        elif target_node_str.isdigit():
+                            try:
+                                from allstar_directory import allstar_dir_mgr
+                                ok_dns, ip_dns, _ = allstar_dir_mgr._query_dns_txt(target_node_str)
+                                if ok_dns and ip_dns:
+                                    asl_host = ip_dns
+                            except Exception:
+                                pass
+                    else:
+                        try:
+                            from asl_container_manager import asl_container_mgr
+                            uid = str(hs.get("user_id") or 1)
+                            own_n = str(hs.get("allstar_node") or "1999")
+                            # 1. Запрос живого UDP VoIP RTT и netstats из Asterisk (IAX2 netstats)
+                            netstats = asl_container_mgr.get_node_netstats(uid, own_n)
+                            node_stat = netstats.get(target_node_str) if isinstance(netstats, dict) else None
+                            if node_stat and node_stat.get("rtt") is not None:
+                                asl_rtt = round(float(node_stat["rtt"]))
+                                asl_loss = float(node_stat.get("loss_pct", 0.0))
+                            if target_node_str.isdigit():
+                                asl_host = asl_container_mgr.lookup_node_ip(uid, own_n, target_node_str)
+                        except Exception:
+                            pass
 
                 if asl_rtt is not None:
                     # Живой IAX2 RTT получен напрямую из Asterisk (ICMP не шлем, т.к. узлы его дропают)

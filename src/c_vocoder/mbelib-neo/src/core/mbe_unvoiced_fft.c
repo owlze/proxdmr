@@ -3,6 +3,7 @@
 #include "mbe_unvoiced_fft.h"
 #include "mbe_adaptive.h"
 #include "mbe_compiler.h"
+#include "mbe_low_band.h"
 #include "mbe_voiced.h"
 
 #include "pffft.h"
@@ -24,9 +25,17 @@ struct transform_storage {
 struct mbe_fft_plan {
     struct transform_storage fft;
     /* DVSI's unvoiced subframes: the square-root triangular window and the
-     * output high-pass at each bin (real, imaginary). */
+     * output high-pass at each bin (real, imaginary): the second-order filter
+     * at 100 Hz (ProVoice's) and DVSI's third-order one at 75 Hz (D-STAR's,
+     * P25's and rate 33's). The plan is thread-local and shared by every
+     * codec, so it holds both, and each subframe names its own. */
     float subframe_window[MBE_SUBFRAME_WINDOW];
     float output_filter[2 * (MBE_FFT_SIZE / 2 + 1)];
+    float dvsi_output_filter[2 * (MBE_FFT_SIZE / 2 + 1)];
+    /* Rate 33's: the inverse of DVSI's filter over time (mbe_low_band.h),
+     * which runs on the frame's output, at each bin: DVSI's shaping times it
+     * is the analog filter's response over that filter's. */
+    float dvsi_inverse_filter[2 * (MBE_FFT_SIZE / 2 + 1)];
 };
 
 struct mbe_acf_plan {
@@ -63,9 +72,11 @@ prepare_transform(struct transform_storage* fft, int size) {
     return 1;
 }
 
-/* The subframe window, sqrt of a triangle over two subframes, and the output
- * high-pass the synthesis renders (mbe_low_band_gain(), mbe_low_band_phase())
- * at the transform's bins. */
+/* The subframe window, sqrt of a triangle over two subframes, and the two
+ * output high-passes the synthesis renders (mbe_low_band_gain() and
+ * mbe_low_band_phase(), ProVoice's; mbe_low_band_dvsi_gain() and
+ * mbe_low_band_dvsi_phase(), D-STAR's, P25's and rate 33's) at the transform's
+ * bins. */
 static void
 prepare_subframe_tables(mbe_fft_plan* plan) {
     for (int n = 0; n < MBE_SUBFRAME_WINDOW; ++n) {
@@ -78,6 +89,24 @@ prepare_subframe_tables(mbe_fft_plan* plan) {
         const double phase = (double)mbe_low_band_phase(hz);
         plan->output_filter[2u * (size_t)k] = gain * (float)cos(phase);
         plan->output_filter[2u * (size_t)k + 1u] = gain * (float)sin(phase);
+    }
+    /* DVSI's filter's table, in a loop of its own. Nothing requires that: one
+     * loop for both tables left ProVoice's samples as they were in GCC's
+     * fast-math LTO build too (tried once, on the differential harness's
+     * streams). What moved them in that build was the unvoiced shaping written
+     * as one body for both filters (shape_subframe(), shape_subframe_dvsi()). */
+    for (int k = 0; k <= MBE_FFT_SIZE / 2; ++k) {
+        const float hz = (float)k * (8000.0f / (float)MBE_FFT_SIZE);
+        const float gain = mbe_low_band_dvsi_gain(hz);
+        const double phase = (double)mbe_low_band_dvsi_phase(hz);
+        plan->dvsi_output_filter[2u * (size_t)k] = gain * (float)cos(phase);
+        plan->dvsi_output_filter[2u * (size_t)k + 1u] = gain * (float)sin(phase);
+    }
+    /* Rate 33's inverse of the filter over time, in a loop of its own too. */
+    for (int k = 0; k <= MBE_FFT_SIZE / 2; ++k) {
+        const float hz = (float)k * (8000.0f / (float)MBE_FFT_SIZE);
+        mbe_highpass_inverse(hz, &plan->dvsi_inverse_filter[2u * (size_t)k],
+                             &plan->dvsi_inverse_filter[2u * (size_t)k + 1u]);
     }
 }
 
@@ -223,6 +252,43 @@ mbe_subframe_state_adopt(mbe_parms* mp) {
     mbe_subframe_state_mark(mp);
 }
 
+/*
+ * A sample of the unvoiced overlap a frame carries into the next (previousUw,
+ * in either rendering): as stored if it is a finite number, else 0. A
+ * caller's state can hold anything there, and a sample that is not finite
+ * would pass into the output (the output limit lets a NaN through). Read from
+ * the bit pattern, which fast-math cannot fold (see subframe_mark_is_set()).
+ */
+static float
+overlap_sample(const float* sample) {
+    uint32_t bits;
+    memcpy(&bits, sample, sizeof(bits));
+    return ((bits & UINT32_C(0x7FFFFFFF)) < UINT32_C(0x7F800000)) ? *sample : 0.0f;
+}
+
+/* 53124.0f, the largest sample mbe_generate_noise_lcg() writes. */
+#define LCG_LARGEST_SAMPLE_BITS UINT32_C(0x474F8400)
+
+/*
+ * A sample of the TIA-102.BABA rendering's noise overlap: as stored if it
+ * lies in the range the generator writes, +0 to 53124, else 0. The test is of
+ * that range, not of the generator's sequence: any value in it passes (0.5 or
+ * a subnormal as well as the integers the generator writes). The library
+ * leaves nothing else there: zeros (a fresh stream, the cold start) or the
+ * generator's samples, and the subframe rendering's pulse train is cleared by
+ * its mark before this reads it. A caller's state can hold anything, and a
+ * huge finite sample (FLT_MAX) would overflow the transform of the noise
+ * buffer into NaN. Read from the bit pattern: a negative value, -0 or a NaN
+ * lies above the bound as an unsigned pattern, and fast-math cannot fold the
+ * test.
+ */
+static float
+noise_overlap_sample(const float* sample) {
+    uint32_t bits;
+    memcpy(&bits, sample, sizeof(bits));
+    return (bits <= LCG_LARGEST_SAMPLE_BITS) ? *sample : 0.0f;
+}
+
 void
 mbe_generate_noise_with_overlap(float* buffer, float* seed, float* overlap) {
     if (buffer == NULL || seed == NULL || overlap == NULL) {
@@ -239,7 +305,11 @@ mbe_generate_noise_with_overlap(float* buffer, float* seed, float* overlap) {
     if (subframe_mark_is_set(&overlap[MBE_SUBFRAME_STATE_SLOT])) {
         memset(overlap, 0, MBE_NOISE_OVERLAP * sizeof(float));
     }
+    /* Copied first, as the buffers may overlap, then guarded in place. */
     memmove(buffer, overlap, MBE_NOISE_OVERLAP * sizeof(float));
+    for (int i = 0; i < MBE_NOISE_OVERLAP; ++i) {
+        buffer[i] = noise_overlap_sample(&buffer[i]);
+    }
     mbe_generate_noise_lcg(buffer + MBE_NOISE_OVERLAP, MBE_FFT_SIZE - MBE_NOISE_OVERLAP, seed);
     memmove(overlap, buffer + MBE_FFT_SIZE - MBE_NOISE_OVERLAP, MBE_NOISE_OVERLAP * sizeof(float));
 }
@@ -275,7 +345,7 @@ mbe_wola_combine(float* output, const float* prevUw, const float* currUw, int N)
         const float weight = previous_window * previous_window + current_window * current_window;
         float sample = 0.0f;
         if (previous_window > 0.0f) {
-            sample += previous_window * prevUw[128 + n];
+            sample += previous_window * overlap_sample(&prevUw[128 + n]);
         }
         if (current_window > 0.0f) {
             sample += current_window * currUw[128 + n - N];
@@ -358,6 +428,50 @@ mbe_dvsi_noise_skip(uint32_t state, int samples) {
     return state;
 }
 
+/* Samples a frame draws: its own and one subframe more, which its own
+ * subframe's window reaches. */
+#define DVSI_FRAME_NOISE (MBE_VOICED_FRAME + MBE_SUBFRAME)
+
+/* Lanes a frame's draw is spread over. x -> A x + C (mod 2^16) applied k times
+ * is x -> A^k x + C (A^(k-1) + ... + 1), again mod 2^16, so a lane that holds
+ * every k-th state can step k states at once, and the k lanes do not wait on
+ * one another as the samples of one chain do. Unsigned 16-bit arithmetic gives
+ * every state exactly. */
+#define DVSI_NOISE_LANES 8
+#if (DVSI_FRAME_NOISE % DVSI_NOISE_LANES) != 0
+#error "a frame's noise samples must fill whole rounds of the generator's lanes"
+#endif
+
+uint32_t
+mbe_dvsi_noise_frame(uint32_t state, float* noise) {
+    uint16_t raw[DVSI_FRAME_NOISE];
+    uint16_t lane[DVSI_NOISE_LANES] = {0};
+    uint16_t multiplier = 1u;
+    uint16_t increment = 0u;
+
+    if (noise == NULL) {
+        return mbe_dvsi_noise_skip(state, MBE_VOICED_FRAME);
+    }
+    /* The first round one state at a time, and with it the step that takes a
+     * lane a whole round on. */
+    for (int j = 0; j < DVSI_NOISE_LANES; ++j) {
+        state = mbe_dvsi_noise_next(state);
+        lane[j] = (uint16_t)state;
+        increment = (uint16_t)((MBE_DVSI_NOISE_MULTIPLIER * increment) + MBE_DVSI_NOISE_INCREMENT);
+        multiplier = (uint16_t)(MBE_DVSI_NOISE_MULTIPLIER * multiplier);
+    }
+    for (int i = 0; i < DVSI_FRAME_NOISE; i += DVSI_NOISE_LANES) {
+        for (int j = 0; j < DVSI_NOISE_LANES; ++j) {
+            raw[i + j] = lane[j];
+            lane[j] = (uint16_t)(((uint32_t)multiplier * lane[j]) + increment);
+        }
+    }
+    for (int i = 0; i < DVSI_FRAME_NOISE; ++i) {
+        noise[i] = (float)(int16_t)raw[i];
+    }
+    return raw[MBE_VOICED_FRAME - 1];
+}
+
 /* The generator state a stream's noiseSeed holds. A negative value is a fresh
  * stream, which starts from 0 as every DVSI stream does (the thread seed of
  * mbe_setThreadRngSeed() is not used: DVSI's generator has none); anything
@@ -418,7 +532,12 @@ subframe_band_edge(float frequency) {
 }
 
 /* Scale each band that carries noise against its own noise power and put it
- * through the output high-pass; a band's edges round to the nearest bin. */
+ * through the output high-pass; a band's edges round to the nearest bin. The
+ * second-order filter at 100 Hz and no cut: ProVoice's subframes, as before the
+ * low-band change (shape_subframe_dvsi() is D-STAR's, P25's and rate 33's).
+ * Kept apart from it, the body as it was: with the two in one loop GCC's
+ * fast-math LTO build built ProVoice's arithmetic otherwise, and its samples
+ * moved. */
 static void
 shape_subframe(mbe_fft_plan* plan, const struct mbe_unvoiced_subframe* sub) {
     struct transform_storage* fft = &plan->fft;
@@ -447,6 +566,77 @@ shape_subframe(mbe_fft_plan* plan, const struct mbe_unvoiced_subframe* sub) {
     }
 }
 
+/* The first bin the adaptive low cut keeps (mbe_low_band.h): the first whose
+ * centre frequency, k 8000 / MBE_FFT_SIZE Hz (exact in float), is not under
+ * the corner; 1 for no cut (bin 0 is real and the high-pass removes it). The
+ * corner is one the renderer read (MBE_LOW_CUT_TRACK_MIN_HZ to
+ * MBE_LOW_CUT_CEILING_HZ, from a stream's own tracker or a caller's stored
+ * value) or 0, so the bin is 2 to 7 (50 Hz gives 2, 200 Hz 7) or 1; it starts
+ * shape_subframe_dvsi()'s loop over a band no lower, and the loop stops at the
+ * band's upper edge, at most MBE_FFT_SIZE / 2. Whatever the float held, the
+ * result lies in 1 .. MBE_FFT_SIZE / 2 (the loop's own bound; a NaN compares
+ * false and gives 1): a comparison of floats, so no conversion sees it. */
+static int
+first_kept_bin(float cut_hz) {
+    int k = 1;
+    while (k < MBE_FFT_SIZE / 2 && (float)k * (8000.0f / (float)MBE_FFT_SIZE) < cut_hz) {
+        ++k;
+    }
+    return k;
+}
+
+/* shape_subframe() under DVSI's low band: DVSI's fixed high-pass (its table,
+ * mbe_low_band_dvsi_gain(), mbe_low_band_dvsi_phase()), and the bins under the
+ * adaptive low cut's corner (sub->cut_hz) left zero after the band's scale is
+ * taken from its whole power, so the bins above keep the level they had. */
+static void
+shape_subframe_dvsi(mbe_fft_plan* plan, const struct mbe_unvoiced_subframe* sub) {
+    struct transform_storage* fft = &plan->fft;
+    const float spacing = MBE_256_OVER_2PI * sub->w0;
+    const int first = first_kept_bin(sub->cut_hz);
+    memset(fft->shaped, 0, MBE_FFT_SIZE * sizeof(float));
+    for (int l = 1; l <= sub->L; ++l) {
+        const int lower = subframe_band_edge(((float)l - 0.5f) * spacing);
+        const int upper = subframe_band_edge(((float)l + 0.5f) * spacing);
+        if (!(sub->amplitude[l] > 0.0f) || upper <= lower) {
+            continue;
+        }
+        const float power = band_power(fft->spectrum, lower, upper);
+        if (power <= 1.0e-10f) {
+            continue;
+        }
+        const float scale = sub->amplitude[l] / sqrtf(power / (float)(upper - lower));
+        for (int k = (lower < first) ? first : lower; k < upper; ++k) {
+            const float real = fft->spectrum[2u * (size_t)k] * scale;
+            const float imag = fft->spectrum[2u * (size_t)k + 1u] * scale;
+            const float filter_real = plan->dvsi_output_filter[2u * (size_t)k];
+            const float filter_imag = plan->dvsi_output_filter[2u * (size_t)k + 1u];
+            fft->shaped[2u * (size_t)k] = (real * filter_real) - (imag * filter_imag);
+            fft->shaped[2u * (size_t)k + 1u] = (real * filter_imag) + (imag * filter_real);
+        }
+    }
+}
+
+/* Rate 33's subframes: DVSI's shaping (shape_subframe_dvsi(), the analog
+ * filter in each bin), then each bin up to the last band's upper edge times
+ * the inverse of the filter over time that runs on the rate-33 output
+ * (mbe_highpass_inverse()), so that the two in cascade give the analog
+ * response; a bin the shaping left zero stays zero. A step of its own after
+ * DVSI's, whose body and call stay as D-STAR's and P25's have them. */
+static void
+undo_highpass(mbe_fft_plan* plan, const struct mbe_unvoiced_subframe* sub) {
+    struct transform_storage* fft = &plan->fft;
+    const int top = subframe_band_edge(((float)sub->L + 0.5f) * (MBE_256_OVER_2PI * sub->w0));
+    for (int k = 1; k < top; ++k) {
+        const float real = fft->shaped[2u * (size_t)k];
+        const float imag = fft->shaped[2u * (size_t)k + 1u];
+        const float inverse_real = plan->dvsi_inverse_filter[2u * (size_t)k];
+        const float inverse_imag = plan->dvsi_inverse_filter[2u * (size_t)k + 1u];
+        fft->shaped[2u * (size_t)k] = (real * inverse_real) - (imag * inverse_imag);
+        fft->shaped[2u * (size_t)k + 1u] = (real * inverse_imag) + (imag * inverse_real);
+    }
+}
+
 /* One subframe: MBE_SUBFRAME_WINDOW noise samples in, as many windowed output samples out. */
 static void
 unvoiced_subframe(mbe_fft_plan* plan, const float* noise, const struct mbe_unvoiced_subframe* sub, float* out) {
@@ -460,7 +650,14 @@ unvoiced_subframe(mbe_fft_plan* plan, const float* noise, const struct mbe_unvoi
     }
     memset(fft->time + MBE_SUBFRAME_WINDOW, 0, (MBE_FFT_SIZE - MBE_SUBFRAME_WINDOW) * sizeof(float));
     pffft_transform_ordered(fft->setup, fft->time, fft->spectrum, fft->work, PFFFT_FORWARD);
-    shape_subframe(plan, sub);
+    if (sub->dvsi_low_band) {
+        shape_subframe_dvsi(plan, sub);
+        if (sub->dvsi_low_band == MBE_LOW_BAND_DVSI_RATIO) {
+            undo_highpass(plan, sub);
+        }
+    } else {
+        shape_subframe(plan, sub);
+    }
     pffft_transform_ordered(fft->setup, fft->shaped, fft->time, fft->work, PFFFT_BACKWARD);
     for (int i = 0; i < MBE_SUBFRAME_WINDOW; ++i) {
         out[i] = fft->time[i] * (1.0f / MBE_FFT_SIZE) * plan->subframe_window[i];
@@ -470,27 +667,20 @@ unvoiced_subframe(mbe_fft_plan* plan, const float* noise, const struct mbe_unvoi
 void
 mbe_synthesizeUnvoicedSubframes(float* output, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
                                 const struct mbe_unvoiced_subframe* mid, const struct mbe_unvoiced_subframe* own) {
-    float noise[MBE_VOICED_FRAME + MBE_SUBFRAME];
+    float noise[DVSI_FRAME_NOISE];
     float subframe[MBE_SUBFRAME_WINDOW];
 
     if (output == NULL || cur_mp == NULL || prev_mp == NULL || plan == NULL || mid == NULL || own == NULL) {
         return;
     }
     /* Output sample n of the frame is the state n + 1 steps on. */
-    uint32_t state = dvsi_noise_state(&cur_mp->noiseSeed);
-    for (int i = 0; i < MBE_VOICED_FRAME + MBE_SUBFRAME; ++i) {
-        state = mbe_dvsi_noise_next(state);
-        noise[i] = (float)(int16_t)(uint16_t)state;
-        if (i == MBE_VOICED_FRAME - 1) {
-            cur_mp->noiseSeed = (float)state;
-        }
-    }
+    cur_mp->noiseSeed = (float)mbe_dvsi_noise_frame(dvsi_noise_state(&cur_mp->noiseSeed), noise);
     /* The last frame's own subframe plays out over the first half (read
      * before cur_mp's is written: a caller may pass one set as both), unless
      * the other rendering wrote that state: its overlap is not a subframe. */
     if (mbe_subframe_state_is_marked(prev_mp)) {
         for (int n = 0; n < MBE_SUBFRAME; ++n) {
-            output[n] += prev_mp->previousUw[MBE_UNVOICED_TAIL_OFFSET + n];
+            output[n] += overlap_sample(&prev_mp->previousUw[MBE_UNVOICED_TAIL_OFFSET + n]);
         }
     }
     /* Mid-frame subframe, centred on sample 80; then the frame's own, centred

@@ -2,7 +2,7 @@ import './modules/ui/icons.js?v=2.9.770';
 import './modules/ui/pxi-select.js?v=2.9.821';
 import './modules/ui/marquee.js?v=2.9.800';
 import { safeEscapeHtml } from './modules/core/formatters.js?v=2.9.787';
-import { RecordingsManager } from './modules/audio/player.js?v=2.9.831';
+import { RecordingsManager } from './modules/audio/player.js?v=2.9.867';
 import './modules/ui/theme.js?v=2.9.849';
 import './modules/ui/color-picker.js?v=2.9.786';
 import './modules/dmr/bm-monitor.js?v=2.9.805';
@@ -31,17 +31,17 @@ import {
   updateSlotLangBadge,
   getCurrentTranscriberModel,
   selectTranscriberModel
-} from './modules/dmr/transcriber.js?v=2.9.841';
+} from './modules/dmr/transcriber.js?v=2.9.867';
 import { blePtt } from './modules/ptt/ble.js?v=2.9.699';
 import { initApkUpdater } from './modules/core/updater.js?v=2.9.711';
-import { initAndroidBridge } from './modules/core/android.js?v=2.9.841';
+import { initAndroidBridge } from './modules/core/android.js?v=2.9.853';
 import { initAuth, initAccountManager } from './modules/settings/account.js?v=2.9.699';
-import { initLanguageManager } from './modules/settings/language.js?v=2.9.842';
+import { initLanguageManager } from './modules/settings/language.js?v=2.9.864';
 import { initHamQthSettings } from './modules/settings/hamqth.js?v=2.9.734';
-import { initGeneralSettings } from './modules/settings/general.js?v=2.9.842';
-import { initAlertsSettings } from './modules/settings/alerts.js?v=2.9.711';
+import { initGeneralSettings } from './modules/settings/general.js?v=2.9.860';
+import { initAlertsSettings } from './modules/settings/alerts.js?v=2.9.854';
 import { initSystemUpdater } from './modules/settings/system-updater.js?v=2.9.813';
-import { initOrientationLock } from './modules/ui/orientation.js?v=2.9.842';
+import { initOrientationLock } from './modules/ui/orientation.js?v=2.9.853';
 import {
   initQuickAssign,
   renderQuickMemButtons
@@ -55,7 +55,7 @@ import {
   loadCallDbStats,
   loadTgDbStats,
   closeCallIdModal
-} from './modules/dmr/search.js?v=2.9.787';
+} from './modules/dmr/search.js?v=2.9.857';
 import {
   initContactsManager,
   openContactEditModal,
@@ -63,7 +63,7 @@ import {
   renderContactsTree,
   findNodeInTree,
   findParentNodeInTree
-} from './modules/dmr/contacts.js?v=2.9.841';
+} from './modules/dmr/contacts.js?v=2.9.862';
 import {
   initWatchdog,
   startSystemLinkWatchdog,
@@ -80,7 +80,7 @@ import {
   openEditHotspotForm,
   applyActiveHotspotToUI,
   switchActiveHotspot
-} from './modules/dmr/hotspots.js?v=2.9.842';
+} from './modules/dmr/hotspots.js?v=2.9.867';
 import {
   initBmTgStaticManager
 } from './modules/dmr/bm-static-manager.js?v=2.9.798';
@@ -90,18 +90,18 @@ import {
 import {
   initAudioDsp,
   syncActiveAudioRxPreset
-} from './modules/audio/dsp.js?v=2.9.842';
+} from './modules/audio/dsp.js?v=2.9.860';
 import {
   setupDsdfmeModal
-} from './modules/settings/vocoder.js?v=2.9.711';
+} from './modules/settings/vocoder.js?v=2.9.857';
 import {
   initPttEngine,
   updatePttLockUI,
   checkPttConnectionStatus,
   notifyPttConnectionBlocked
-} from './modules/ptt/engine.js?v=2.9.842';
+} from './modules/ptt/engine.js?v=2.9.860';
 import { initAboutModal } from './modules/ui/about.js?v=2.9.808';
-import { initNavigation, pushNavState, closePrimaryModals } from './modules/ui/navigation.js?v=2.9.614';
+import { initNavigation, pushNavState, closePrimaryModals } from './modules/ui/navigation.js?v=2.9.857';
 import {
   initFullscreen,
   toggleFullscreen,
@@ -114,7 +114,7 @@ import {
   handleBmBenchmarkComplete,
   handleBmBenchmarkProgress,
   setBenchmarkRunningUI
-} from './modules/dmr/bm-benchmark.js?v=2.9.842';
+} from './modules/dmr/bm-benchmark.js?v=2.9.860';
 import {
   getHotspotSlot,
   setCardSlot,
@@ -157,7 +157,7 @@ import {
   getClientSettingsSnapshot,
   scheduleSyncClientSettings,
   applyServerClientSettings
-} from './modules/settings/sync.js?v=2.9.841';
+} from './modules/settings/sync.js?v=2.9.867';
 import {
   initVolumeMute,
   isMuteOnPttEnabled,
@@ -200,7 +200,7 @@ import {
   isSystemVolumeSyncEnabled,
   setSystemVolumeSyncEnabled,
   onSystemVolumeChanged
-} from './modules/audio/volume-mute.js?v=2.9.842';
+} from './modules/audio/volume-mute.js?v=2.9.860';
 import {
   KNOWN_BM_MASTERS,
   getBmFlagBadgeHtml,
@@ -212,13 +212,13 @@ import {
   updateRxBannerFreshness,
   updateCardRxLiveBanner,
   updateRxLiveBanner
-} from './modules/dmr/bm-banner.js?v=2.9.842';
+} from './modules/dmr/bm-banner.js?v=2.9.863';
 import {
   currentBmStatus,
   isTogglingConnection,
   updateBmStatus,
   toggleHotspotConnection
-} from './modules/dmr/bm-status.js?v=2.9.842';
+} from './modules/dmr/bm-status.js?v=2.9.864';
 import {
   connectWebSocket,
   handleServerMessage,
@@ -227,7 +227,7 @@ import {
   lastReportedClientRtt,
   serverClockOffsetSec,
   pingTimer
-} from './modules/network/ws.js?v=2.9.842';
+} from './modules/network/ws.js?v=2.9.860';
 
 /**
  * ProxDMR Duplex & Multi-Instance Web Application
@@ -646,8 +646,187 @@ document.addEventListener("DOMContentLoaded", () => {
     window.setRangeSliderColors = setRangeSliderColors;
   }
 
+  // --- Equalizer Precision Controls: PC Mouse Wheel + Smartphone 1:3 Relative Touch Drag (v2.9.855) ---
+  function initEqPrecisionControls() {
+    if (typeof document === "undefined" || typeof window === "undefined" || window._hasEqPrecisionControls) {
+      return;
+    }
+    window._hasEqPrecisionControls = true;
+
+    const EQ_TOUCH_GEAR_RATIO = 3; // 3px finger travel = 1px slider travel (1:3)
+    const wheelAccMap = new WeakMap();
+    const wheelCommitTimers = new WeakMap();
+
+    function findEqTarget(rawTarget) {
+      const el = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
+      if (!el || typeof el.closest !== "function") return null;
+      const col = el.closest(".eq10-band-col, .tx-eq-strip");
+      const slider = col
+        ? col.querySelector(".eq10-slider, .tx-eq-v-slider")
+        : el.closest(".eq10-slider, .tx-eq-v-slider");
+      if (!slider || slider.disabled) return null;
+      return { col: col || slider.parentElement, slider };
+    }
+
+    function parseRangeBounds(slider) {
+      const min = parseFloat(slider.min);
+      const max = parseFloat(slider.max);
+      const stepAttr = parseFloat(slider.step);
+      const lo = Number.isFinite(min) ? min : -200;
+      const hi = Number.isFinite(max) && max > lo ? max : 200;
+      const step = Number.isFinite(stepAttr) && stepAttr > 0 ? stepAttr : 1;
+      return { lo, hi, step };
+    }
+
+    function snapValue(raw, lo, hi, step) {
+      const clamped = Math.min(hi, Math.max(lo, raw));
+      const snapped = lo + Math.round((clamped - lo) / step) * step;
+      const bounded = Math.min(hi, Math.max(lo, snapped));
+      return step >= 1 ? Math.round(bounded) : Number(bounded.toFixed(4));
+    }
+
+    // 1. Desktop mouse wheel over each EQ band/slider (away/up = increase, toward/down = decrease, medium speed)
+    document.addEventListener("wheel", (e) => {
+      const hit = findEqTarget(e.target);
+      if (!hit) return;
+
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === "function") {
+        e.stopImmediatePropagation();
+      }
+
+      const rawDy = Number(e.deltaY) || 0;
+      if (rawDy === 0) return;
+
+      const normDy = e.deltaMode === 1 ? rawDy * 33 : (e.deltaMode === 2 ? rawDy * 300 : rawDy);
+      let dir = 0;
+      if (Math.abs(normDy) >= 40) {
+        wheelAccMap.set(hit.slider, 0);
+        dir = normDy < 0 ? 1 : -1;
+      } else {
+        const nextAcc = (wheelAccMap.get(hit.slider) || 0) + normDy;
+        if (Math.abs(nextAcc) >= 36) {
+          dir = nextAcc < 0 ? 1 : -1;
+          wheelAccMap.set(hit.slider, nextAcc - Math.sign(nextAcc) * 36);
+        } else {
+          wheelAccMap.set(hit.slider, nextAcc);
+          return;
+        }
+      }
+
+      const { lo, hi, step } = parseRangeBounds(hit.slider);
+      const isEq10 = hit.slider.classList.contains("eq10-slider");
+      const wheelStep = isEq10 ? (e.shiftKey ? 1 : 10) : step;
+      const curVal = parseFloat(hit.slider.value);
+      const baseVal = Number.isFinite(curVal) ? curVal : 0;
+      const nextVal = snapValue(baseVal + dir * wheelStep, lo, hi, step);
+
+      if (String(nextVal) !== String(hit.slider.value)) {
+        hit.slider.value = String(nextVal);
+        syncRangeControlIndicator(hit.slider);
+        hit.slider.dispatchEvent(new Event("input", { bubbles: true }));
+
+        const prevTimer = wheelCommitTimers.get(hit.slider);
+        if (prevTimer) clearTimeout(prevTimer);
+        wheelCommitTimers.set(hit.slider, setTimeout(() => {
+          wheelCommitTimers.delete(hit.slider);
+          if (hit.slider && hit.slider.isConnected) {
+            hit.slider.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }, 250));
+      }
+    }, { passive: false, capture: true });
+
+    // 2. Smartphone relative 1:3 vertical touch drag (no jump on tap, 3px finger = 1px slider)
+    let activeEqTouch = null;
+
+    function findTrackedTouch(touchList, touchId) {
+      if (!touchList) return null;
+      for (let i = 0; i < touchList.length; i++) {
+        if (touchList[i].identifier === touchId) return touchList[i];
+      }
+      return null;
+    }
+
+    function finishEqTouch(e) {
+      if (!activeEqTouch) return;
+      const ended = findTrackedTouch(e.changedTouches, activeEqTouch.touchId);
+      if (!ended) return;
+
+      const { col, slider, didChange } = activeEqTouch;
+      activeEqTouch = null;
+      if (col) col.classList.remove("eq-touch-dragging");
+      if (didChange && slider && slider.isConnected) {
+        slider.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+
+    document.addEventListener("touchstart", (e) => {
+      if (!e.changedTouches || e.changedTouches.length === 0) return;
+      if (activeEqTouch) return;
+
+      const hit = findEqTarget(e.target);
+      if (!hit) return;
+
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+
+      const touch = e.changedTouches[0];
+      const { lo, hi, step } = parseRangeBounds(hit.slider);
+      const rect = hit.slider.getBoundingClientRect();
+      const trackPx = Math.max(24, (rect && rect.height ? rect.height : 76) - 14);
+      const curVal = parseFloat(hit.slider.value);
+
+      activeEqTouch = {
+        touchId: touch.identifier,
+        col: hit.col,
+        slider: hit.slider,
+        lo,
+        hi,
+        step,
+        lastY: touch.clientY,
+        virtualVal: Number.isFinite(curVal) ? curVal : 0,
+        unitsPerFingerPx: (hi - lo) / (trackPx * EQ_TOUCH_GEAR_RATIO),
+        didChange: false
+      };
+
+      if (hit.col) hit.col.classList.add("eq-touch-dragging");
+      syncRangeControlIndicator(hit.slider);
+    }, { passive: false, capture: true });
+
+    document.addEventListener("touchmove", (e) => {
+      if (!activeEqTouch) return;
+      const touch = findTrackedTouch(e.touches, activeEqTouch.touchId) ||
+        findTrackedTouch(e.changedTouches, activeEqTouch.touchId);
+      if (!touch) return;
+
+      if (e.cancelable) e.preventDefault();
+      e.stopPropagation();
+
+      const dy = activeEqTouch.lastY - touch.clientY; // positive = finger moving UP
+      activeEqTouch.lastY = touch.clientY;
+      if (dy === 0) return;
+
+      const { lo, hi, step, slider, unitsPerFingerPx } = activeEqTouch;
+      activeEqTouch.virtualVal = Math.min(hi, Math.max(lo, activeEqTouch.virtualVal + dy * unitsPerFingerPx));
+      const nextVal = snapValue(activeEqTouch.virtualVal, lo, hi, step);
+
+      if (String(nextVal) !== String(slider.value)) {
+        slider.value = String(nextVal);
+        activeEqTouch.didChange = true;
+        syncRangeControlIndicator(slider);
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }, { passive: false, capture: true });
+
+    document.addEventListener("touchend", finishEqTouch, { passive: true, capture: true });
+    document.addEventListener("touchcancel", finishEqTouch, { passive: true, capture: true });
+  }
+
   // Start initialization of all subsystems
   initCompactControlIndicators();
+  initEqPrecisionControls();
   initAuth();
   initStationClocks();
   updateClocks();

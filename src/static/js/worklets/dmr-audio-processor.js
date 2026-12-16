@@ -180,6 +180,7 @@ class SlotAudioState {
     }
 
     const agcEnabled = agcConfig ? Boolean(agcConfig.enabled) : true;
+    const limiterEnabled = (agcConfig && agcConfig.limiterEnabled !== undefined) ? Boolean(agcConfig.limiterEnabled) : true;
     const depthDb = agcConfig ? Math.max(6.0, Math.min(30.0, Number(agcConfig.depthDb) || 18.0)) : 18.0;
     const gainRaw = agcConfig ? Math.max(10.0, Math.min(120.0, Number(agcConfig.gainRaw) || 35.0)) : 35.0;
     const gainMult = gainRaw / 10.0; // slider 10..120 -> 1.0x..12.0x
@@ -190,12 +191,9 @@ class SlotAudioState {
 
     let targetGain = 1.0;
     if (!agcEnabled) {
-      // Manual Base Gain mode when AGC is toggled OFF (1.0x..12.0x -> 0.4x..4.0x)
-      targetGain = Math.min(4.0, Math.max(0.4, gainMult / 2.5));
-      if (chunkPeak > 0.001 && (chunkPeak * targetGain) > 1.05) {
-        targetGain = Math.max(0.4, Math.min(targetGain, 1.05 / chunkPeak));
-      }
-      this.agcCurrentGain = targetGain;
+      // True linear unity bypass when AGC is toggled OFF
+      targetGain = 1.0;
+      this.agcCurrentGain = 1.0;
     } else {
       const chunkRms = Math.sqrt(sumSq / numSamples);
       // Schmitt trigger speech detector (-44.4 dBFS onset, -48.4 dBFS release)
@@ -216,11 +214,10 @@ class SlotAudioState {
         this.agcLastSpeechTime = agcNow;
         const isFastAttack = this.agcInitialized && (chunkRms > this.agcEnvelope * 1.8);
         const attAlpha = Math.exp(-chunkDur / (isFastAttack ? 0.012 : 0.045));
-        const decAlpha = Math.exp(-chunkDur / 0.500);
+        const decAlpha = Math.exp(-chunkDur / 0.250);
         if (!this.agcInitialized) {
-          // Initialize envelope near nominal speech reference so a quiet breath/squelch lead-in
-          // after PTT reset never pins AGC to +maxGainDb (+22 dB) before the first loud syllable.
-          this.agcEnvelope = Math.max(chunkRms, targetRms * 0.75);
+          // Floor at 0.025 (-32 dBFS): guards against breath/noise lead-in while pulling quiet stations immediately
+          this.agcEnvelope = Math.max(chunkRms, 0.025);
           this.agcInitialized = true;
         } else if (chunkRms > this.agcEnvelope) {
           this.agcEnvelope = attAlpha * this.agcEnvelope + (1.0 - attAlpha) * chunkRms;
@@ -252,7 +249,10 @@ class SlotAudioState {
         } else {
           const relAlpha = Math.exp(-chunkDur / 0.500);
           this.agcCurrentGain = relAlpha * this.agcCurrentGain + (1.0 - relAlpha) * 1.0;
-          this.agcEnvelope = relAlpha * this.agcEnvelope + (1.0 - relAlpha) * (targetRms * 0.75);
+          this.agcEnvelope = relAlpha * this.agcEnvelope + (1.0 - relAlpha) * Math.min(this.agcEnvelope, targetRms * 0.35);
+          if (elapsed >= 1.2) {
+            this.agcInitialized = false;
+          }
           targetGain = this.agcCurrentGain;
         }
         if (chunkPeak > 0.001 && (chunkPeak * targetGain) > 0.96) {
@@ -270,10 +270,15 @@ class SlotAudioState {
     for (let i = 0; i < numSamples; i++) {
       currAgcGain += gainStep;
       let s = inSamples[i] * currAgcGain;
-      if (s > 0.82) {
-        s = 0.82 + 0.18 * Math.tanh((s - 0.82) / 0.18);
-      } else if (s < -0.82) {
-        s = -0.82 + 0.18 * Math.tanh((s + 0.82) / 0.18);
+      if (limiterEnabled) {
+        if (s > 0.82) {
+          s = 0.82 + 0.18 * Math.tanh((s - 0.82) / 0.18);
+        } else if (s < -0.82) {
+          s = -0.82 + 0.18 * Math.tanh((s + 0.82) / 0.18);
+        }
+      } else {
+        if (s > 1.0) s = 1.0;
+        else if (s < -1.0) s = -1.0;
       }
       inSamples[i] = s;
     }
@@ -542,7 +547,8 @@ class DMRAudioProcessor extends AudioWorkletProcessor {
     this.agcConfig = {
       enabled: true,
       depthDb: 18,
-      gainRaw: 35
+      gainRaw: 35,
+      limiterEnabled: true
     };
 
     this.port.onmessage = this.handleMessage.bind(this);
@@ -596,6 +602,9 @@ class DMRAudioProcessor extends AudioWorkletProcessor {
         if (data.gainRaw !== undefined) {
           const g = parseFloat(data.gainRaw);
           if (!isNaN(g)) this.agcConfig.gainRaw = Math.max(10, Math.min(120, g));
+        }
+        if (data.limiterEnabled !== undefined) {
+          this.agcConfig.limiterEnabled = Boolean(data.limiterEnabled);
         }
         break;
       }

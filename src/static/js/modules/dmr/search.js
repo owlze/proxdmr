@@ -7,7 +7,7 @@
 
 import { safeEscapeHtml, getCleanTgDesc, getLocalizedCountryName, DMR_MCC_MAP, emojiToIso } from '../core/formatters.js?v=2.9.787';
 import { showToast } from '../core/toast.js?v=2.9.699';
-import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.614';
+import { pushNavState, notifyNavClosed } from '../ui/navigation.js?v=2.9.857';
 
 // Safe window helper bridges
 function openTgIdActionMenu(tgOrIdInfo) {

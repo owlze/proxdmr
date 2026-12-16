@@ -1,5 +1,3 @@
-import { pendingPings, connectWebSocket } from '../network/ws.js?v=2.9.842';
-
 /**
  * Screen Orientation Lock & Shield Management
  */
@@ -29,14 +27,16 @@ export function initOrientationLock() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       tryLock();
-      if (pendingPings && typeof pendingPings.clear === "function") {
-        pendingPings.clear();
+      if (window.pendingPings && typeof window.pendingPings.clear === "function") {
+        window.pendingPings.clear();
       }
       if (typeof window.runSystemLinkCheck === "function") {
         window.runSystemLinkCheck();
       } else if (!window.isManualGwDisconnect && (!window.ws || window.ws.readyState === WebSocket.CLOSED || window.ws.readyState === WebSocket.CLOSING)) {
         console.log("[Visibility] Resumed from background, reconnecting WebSocket...");
-        connectWebSocket();
+        if (typeof window.connectWebSocket === "function") {
+          window.connectWebSocket();
+        }
       }
     }
   });
@@ -46,7 +46,9 @@ export function initOrientationLock() {
       window.runSystemLinkCheck();
     } else if (!window.isManualGwDisconnect && (!window.ws || window.ws.readyState === WebSocket.CLOSED || window.ws.readyState === WebSocket.CLOSING)) {
       console.log("[Network] Online event detected, reconnecting WebSocket...");
-      connectWebSocket();
+      if (typeof window.connectWebSocket === "function") {
+        window.connectWebSocket();
+      }
     }
   });
 

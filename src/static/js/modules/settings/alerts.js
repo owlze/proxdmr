@@ -66,9 +66,53 @@ export function initAlertsSettings() {
   const inputChatId = document.getElementById("alertsChatId");
   const inputThreadId = document.getElementById("alertsThreadId");
   const selLang = document.getElementById("alertsLanguage");
+  const selTimeMode = document.getElementById("alertsTimeMode");
+  const elTimeModeHint = document.getElementById("alertsTimeModeHint");
   const inputServerIcon = document.getElementById("alertsServerIcon");
   const inputServerLabel = document.getElementById("alertsServerLabel");
   const iconPresetBtns = document.querySelectorAll(".alerts-icon-preset");
+
+  function detectBrowserTzInfo() {
+    let tzName = "";
+    try {
+      tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch (_) {}
+    const offsetMin = -(new Date().getTimezoneOffset());
+    return { tzName, offsetMin };
+  }
+
+  function formatOffsetLabel(offsetMin) {
+    const sign = offsetMin >= 0 ? "+" : "-";
+    const absMin = Math.abs(offsetMin);
+    const hh = String(Math.floor(absMin / 60)).padStart(2, "0");
+    const mm = String(absMin % 60).padStart(2, "0");
+    return `${sign}${hh}:${mm}`;
+  }
+
+  function syncTimeModeHint() {
+    if (!elTimeModeHint || !selTimeMode) return;
+    const mode = String(selTimeMode.value || "UTC").toUpperCase();
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const baseHint = t(
+      "alerts.time_mode_hint",
+      "Добавляет к каждому Telegram-оповещению дату и время в выбранном формате"
+    );
+    if (mode === "LOC") {
+      const { tzName, offsetMin } = detectBrowserTzInfo();
+      const locStamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())} LOC (${formatOffsetLabel(offsetMin)})`;
+      const tzTail = tzName ? ` [${tzName}]` : "";
+      elTimeModeHint.textContent = `${baseHint} — ⏱ ${locStamp}${tzTail}`;
+    } else {
+      const utcStamp = `${now.getUTCFullYear()}-${pad2(now.getUTCMonth() + 1)}-${pad2(now.getUTCDate())} ${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())}:${pad2(now.getUTCSeconds())} UTC`;
+      elTimeModeHint.textContent = `${baseHint} — ⏱ ${utcStamp}`;
+    }
+  }
+
+  if (selTimeMode && !selTimeMode._wired) {
+    selTimeMode._wired = true;
+    selTimeMode.addEventListener("change", syncTimeModeHint);
+  }
 
   function syncIconPresetHighlight() {
     if (!inputServerIcon) return;
@@ -184,6 +228,10 @@ export function initAlertsSettings() {
       if (inputChatId) inputChatId.value = cfg.chat_id || "";
       if (inputThreadId) inputThreadId.value = cfg.thread_id ?? "";
       if (selLang) selLang.value = cfg.language || "ru";
+      if (selTimeMode) {
+        selTimeMode.value = String(cfg.time_mode || "UTC").toUpperCase() === "LOC" ? "LOC" : "UTC";
+        syncTimeModeHint();
+      }
       if (inputServerIcon) {
         inputServerIcon.value = cfg.server_icon !== undefined ? cfg.server_icon : (window.isDemoMode ? "🟧" : "🟦");
         syncIconPresetHighlight();
@@ -270,12 +318,17 @@ export function initAlertsSettings() {
       btnSave.disabled = true;
       setFeedback("");
       try {
+        const selectedTimeMode = selTimeMode && String(selTimeMode.value).toUpperCase() === "LOC" ? "LOC" : "UTC";
+        const { tzName, offsetMin } = detectBrowserTzInfo();
         const payload = {
           enabled: chkEnabled.checked,
           bot_token: inputToken.value,
           chat_id: inputChatId.value.trim(),
           thread_id: inputThreadId.value.trim() ? parseInt(inputThreadId.value.trim(), 10) : null,
           language: selLang.value,
+          time_mode: selectedTimeMode,
+          local_tz: tzName,
+          local_utc_offset_min: offsetMin,
           server_icon: inputServerIcon ? inputServerIcon.value.trim() : "🟦",
           server_label: inputServerLabel ? inputServerLabel.value.trim() : "",
           notify_on: {
@@ -301,7 +354,7 @@ export function initAlertsSettings() {
             enabled: chkSilence.checked,
             start: inSilenceStart.value || "23:00",
             end: inSilenceEnd.value || "07:00",
-            tz: "UTC",
+            tz: selectedTimeMode === "LOC" ? (tzName || "LOC") : "UTC",
             allow_critical: chkSilenceCritical.checked,
           },
           rate_limit_per_hour: parseInt(inRateLimit.value, 10) || 10,

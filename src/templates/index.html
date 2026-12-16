@@ -39,7 +39,7 @@
   <link rel="shortcut icon" href="/static/favicon.ico">
   <link rel="apple-touch-icon" sizes="180x180" href="/static/img/apple-touch-icon.png">
   <link rel="manifest" href="/static/manifest.json">
-  <link rel="stylesheet" href="/static/css/style.css?v=2.9.850">
+  <link rel="stylesheet" href="/static/css/style.css?v=2.9.859">
   <script>
     window.CACHE_VERSION = "2.9.528";
     window.isFirstRun = {{ 'true' if is_first_run else 'false' }};
@@ -2397,16 +2397,49 @@
             </div>
           </div>
           <div class="form-group" id="editHsAllStarGroup" style="display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-              <label for="editHsAllStarNode" data-i18n="hs_edit.allstar_node_label" style="margin-bottom: 0;">Номер ноды AllStarLink (Node Number)</label>
+            <div style="margin-bottom: 10px;">
+              <label for="editHsAllStarMode" data-i18n="hs_edit.allstar_mode_label" style="margin-bottom: 4px; display: block;">Режим подключения AllStarLink</label>
+              <select id="editHsAllStarMode" class="form-input" style="cursor: pointer; font-weight: 600;">
+                <option value="node" data-i18n="hs_edit.allstar_mode_node">Своя нода ASL3 (полный узел — исходящие и приём входящих звонков)</option>
+                <option value="appauth" data-i18n="hs_edit.allstar_mode_appauth">Клиент AppAuth без своей ноды (ASL002 — только исходящие по аккаунту портала)</option>
+              </select>
+              <small id="editHsAllStarModeHint" class="form-hint" data-i18n="hs_edit.allstar_mode_hint_node" style="display: block; margin-top: 4px; color: #58a6ff;">Своя нода поднимает персональное ядро ASL3 с HTTP-регистрацией и даёт возможность принимать входящие вызовы.</small>
             </div>
-            <input type="text" id="editHsAllStarNode" class="form-input" maxlength="10" value="1999" placeholder="например: 41522 или 1999 (Echo)" data-i18n-placeholder="hs_edit.allstar_node_placeholder">
-            <small class="form-hint" data-i18n="hs_edit.allstar_node_hint">Номер вашего узла AllStarLink (Node Number)</small>
-            <div class="form-group-checkbox" id="editHsAllStarAlwaysOnlineGroup" style="margin-top: 10px;">
-              <label style="cursor: pointer; color: var(--text-primary); font-size: 0.85rem; font-weight: normal; display: inline-flex; align-items: center; gap: 8px;">
-                <input type="checkbox" id="editHsAllStarAlwaysOnline" checked>
-                <span data-i18n="hs_edit.allstar_always_online">Ядро ASL3 всегда Online (Keep-Alive)</span>
-              </label>
+            <div id="editHsAllStarNodeOnlyWrap">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                <label for="editHsAllStarNode" data-i18n="hs_edit.allstar_node_label" style="margin-bottom: 0;">Номер ноды AllStarLink (Node Number)</label>
+              </div>
+              <input type="text" id="editHsAllStarNode" class="form-input" maxlength="10" value="1999" placeholder="например: 41522 или 1999 (Echo)" data-i18n-placeholder="hs_edit.allstar_node_placeholder">
+              <small class="form-hint" data-i18n="hs_edit.allstar_node_hint">Номер вашего узла AllStarLink (Node Number)</small>
+              <div class="form-group-checkbox" id="editHsAllStarAlwaysOnlineGroup" style="margin-top: 10px;">
+                <label style="cursor: pointer; color: var(--text-primary); font-size: 0.85rem; font-weight: normal; display: inline-flex; align-items: center; gap: 8px;">
+                  <input type="checkbox" id="editHsAllStarAlwaysOnline" checked>
+                  <span data-i18n="hs_edit.allstar_always_online">Ядро ASL3 всегда Online (Keep-Alive)</span>
+                </label>
+              </div>
+              <div class="form-group-checkbox" id="editHsAllStarAllowIncomingGroup" style="margin-top: 8px;">
+                <label style="cursor: pointer; color: var(--text-primary); font-size: 0.85rem; font-weight: normal; display: inline-flex; align-items: center; gap: 8px;">
+                  <input type="checkbox" id="editHsAllStarAllowIncoming" checked>
+                  <span data-i18n="hs_edit.allstar_allow_incoming">Принимать входящие звонки (авто-отключение текущего соединения)</span>
+                </label>
+              </div>
+            </div>
+            <div id="editHsAllStarCardMetaGroup" style="margin-top: 12px; padding: 8px 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: var(--app-border-radius, 4px);">
+              <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;" data-i18n="hs_edit.allstar_card_meta_title">Дополнительные данные репитера на карточке (из базы mapData):</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 10px 16px;">
+                <label style="cursor: pointer; color: var(--text-primary); font-size: 0.83rem; font-weight: normal; display: inline-flex; align-items: center; gap: 6px;">
+                  <input type="checkbox" id="editHsAllStarShowFreq">
+                  <span data-i18n="hs_edit.allstar_show_freq">Частота</span>
+                </label>
+                <label style="cursor: pointer; color: var(--text-primary); font-size: 0.83rem; font-weight: normal; display: inline-flex; align-items: center; gap: 6px;">
+                  <input type="checkbox" id="editHsAllStarShowTone">
+                  <span data-i18n="hs_edit.allstar_show_tone">Тон CTCSS/DCS</span>
+                </label>
+                <label style="cursor: pointer; color: var(--text-primary); font-size: 0.83rem; font-weight: normal; display: inline-flex; align-items: center; gap: 6px;">
+                  <input type="checkbox" id="editHsAllStarShowDist">
+                  <span data-i18n="hs_edit.allstar_show_distance">Расстояние (по QTH выше)</span>
+                </label>
+              </div>
             </div>
           </div>
           <div class="form-group" id="editHsM17Group" style="display: none;">
@@ -2734,6 +2767,15 @@
                 <label for="alertsServerLabel" style="display: block; font-size: 12px; margin-bottom: 4px; font-weight: 500;" data-i18n="alerts.server_label">Метка сервера в заголовке</label>
                 <input type="text" id="alertsServerLabel" class="input-field" placeholder="Например: ProxDMR-Main или ProxDMR-Demo" data-i18n-placeholder="alerts.server_label_placeholder" maxlength="64" style="font-family: monospace; font-size: 13px;">
               </div>
+            </div>
+
+            <div class="setting-item" style="margin-bottom: 12px;">
+              <label for="alertsTimeMode" style="display: block; font-size: 12px; margin-bottom: 4px; font-weight: 500;" data-i18n="alerts.time_mode">Метка времени в сообщениях</label>
+              <select id="alertsTimeMode" class="input-field" style="width: 100%;">
+                <option value="UTC" data-i18n="alerts.time_mode_utc">UTC (Всемирное время)</option>
+                <option value="LOC" data-i18n="alerts.time_mode_loc">LOC (Местное время)</option>
+              </select>
+              <div id="alertsTimeModeHint" style="font-size: 11px; color: #8b949e; margin-top: 4px;" data-i18n="alerts.time_mode_hint">Добавляет к каждому Telegram-оповещению дату и время в выбранном формате</div>
             </div>
 
             <div class="setting-item" style="margin-bottom: 16px;">
@@ -3989,7 +4031,7 @@
                 <select id="optTranslationEngine" class="form-input" style="cursor: pointer; width: 100%;">
                   <option value="gemini" data-i18n="transcriber.translation_engine_gemini">🌐 Gemini API</option>
                   <option value="groq" selected data-i18n="transcriber.translation_engine_groq">🌐 Groq API (Llama 3.3 70B)</option>
-                  <option value="qwen" data-i18n="transcriber.translation_engine_qwen">🏠 Qwen 2.5 1.5B</option>
+                  <option value="qwen" data-i18n="transcriber.translation_engine_qwen">🏠 Qwen3 1.7B</option>
                 </select>
               </div>
 
@@ -6276,10 +6318,10 @@
               <div class="about-credit-desc" data-i18n="about.desc_gemini">Мультимодальное распознавание радиоэфира, контекстный нейросетевой перевод QSO и выразительный облачный синтез речи (TTS).</div>
             </div>
 
-            <!-- 13. llama.cpp & Qwen 2.5 -->
+            <!-- 13. llama.cpp & Qwen3 1.7B -->
             <div class="about-credit-card">
               <div class="about-credit-head">
-                <span class="about-lib-name">llama.cpp &amp; Qwen 2.5</span>
+                <span class="about-lib-name">llama.cpp &amp; Qwen3 1.7B</span>
                 <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener noreferrer" class="about-lib-link" title="https://github.com/ggml-org/llama.cpp">
                   github.com/ggml-org/llama.cpp ↗
                 </a>
@@ -6943,7 +6985,7 @@
 
   <!-- Scripts -->
   <script src="/static/js/i18n.js?v=2.9.838"></script>
-  <script src="/static/js/audio-player.js?v=2.9.803"></script>
+  <script src="/static/js/audio-player.js?v=2.9.865"></script>
   <script src="/static/js/dialog.js?v=2.9.711"></script>
   <script src="/static/js/auth.js?v=2.9.814"></script>
   <style>
@@ -7201,7 +7243,7 @@
     }
 </style>
   <script src="/static/js/admin.js?v=2.9.832"></script>
-  <script type="module" src="/static/js/app.js?v=2.9.849"></script>
+  <script type="module" src="/static/js/app.js?v=2.9.867"></script>
 </body>
 </html>
 

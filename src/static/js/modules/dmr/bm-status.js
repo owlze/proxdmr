@@ -4,9 +4,9 @@
  * and user-triggered manual connect / disconnect actions per hotspot.
  */
 
-import { isHotspotCollapsed, isHotspotLiveCollapsed } from "../audio/volume-mute.js?v=2.9.842";
-import { isHotspotFullyOnline, updateCardBmBanner, getDmrNetworkProfile, updateCardNetworkBadge } from "./bm-banner.js?v=2.9.842";
-import { renderHotspotsList, renderHotspotSelect } from "./hotspots.js?v=2.9.842";
+import { isHotspotCollapsed, isHotspotLiveCollapsed } from "../audio/volume-mute.js?v=2.9.860";
+import { isHotspotFullyOnline, updateCardBmBanner, getDmrNetworkProfile, updateCardNetworkBadge } from "./bm-banner.js?v=2.9.863";
+import { renderHotspotsList, renderHotspotSelect } from "./hotspots.js?v=2.9.864";
 
 export let currentBmStatus = "OFFLINE";
 export let isTogglingConnection = false;

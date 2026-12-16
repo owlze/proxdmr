@@ -10,7 +10,10 @@
  * Quantizes the speech model of mbe_speech_analysis.c as TIA-102.BABA-1
  * clause 4 describes (clause numbers below refer to that addendum):
  *
- *  - b0: the Annex A fundamental nearest the analysed one (4.1).
+ *  - b0: the code nearest the analysed fundamental in log2 on the calibrated
+ *    pitch law the decoder plays (mbe_ambe2450_pitch_code(); 4.1 tabulates
+ *    Annex A instead, docs/dvsi-parity.md "Rate 33: pitch"), except that a
+ *    frame with V/UV vector 16 (no voiced band) goes out at b0 119.
  *  - b1: the V/UV vector among the first 17 of Annex B nearest the band
  *    decisions of TIA-102.BABA 5.2, weighted by the squared spectral
  *    amplitudes (4.2, eq 4).
@@ -18,7 +21,12 @@
  *    (TIA-102.BABA 5.3, eqs 43 and 44), taken to the log domain with the
  *    transmitted voicing (eq 8), then the gain, prediction residual, PRBA and
  *    higher-order coefficients of 4.3 against the decoder's previous frame
- *    (ambe_encoder.c).
+ *    (ambe_encoder.c). 4.3.1 and 4.3.2 take each of the six vectors (b3..b8)
+ *    nearest its own target; the encoder starts there and then refines the
+ *    six together against the amplitude-weighted error of the residual the
+ *    decoder reconstructs (ambe_enc_search.c), a departure from the text made
+ *    for a measured gain (docs/dvsi-parity.md, "Joint choice of the AMBE
+ *    spectral vectors").
  *  - DTMF, KNOX, call-progress and single tones are sent as tone frames (7.2).
  *
  * A frame whose gain falls below the first step is flattened toward the level
@@ -29,6 +37,7 @@
  */
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -49,9 +58,18 @@
  * Level: AMBE2450_ENC_MAG_SCALE scales the analysis amplitudes so the decoded
  * level matches DVSI's encoding of the same input, both decoded by this
  * library: the median, over DVSI's rate-33 development vectors, of the level
- * that puts our encoding at DVSI's (as AMBE2400_ENC_MAG_SCALE for D-STAR).
+ * that puts our encoding at DVSI's (as AMBE2400_ENC_MAG_SCALE for D-STAR),
+ * re-derived (from 1.08) with the joint choice of the spectral vectors. The
+ * median rests on the decoder it was measured with: DVSI's low band moved it
+ * from -0.0175 to -0.0101 dB; the scale was left as it is (changing it changes
+ * the encoder's bits).
+ * Measured again with DVSI's block lengths at 20 harmonics, both encodings
+ * decoded by that change's decoder: the development median +0.0034 dB
+ * (-0.0112 for the branch point's encodings under the same decoder, -0.0101
+ * under the branch point's own); the change moved it by +0.0146 dB, under the
+ * scale's precision, and the scale stays.
  */
-#define AMBE2450_ENC_MAG_SCALE 1.08f
+#define AMBE2450_ENC_MAG_SCALE 1.06f
 
 struct mbe_ambe2450_encoder {
     struct mbe_encoder_frontend fe;
@@ -74,6 +92,11 @@ static const struct ambe_enc_tables ambe2450_enc_tables = {
     .rho = 0.65f,
     .fit_floor_gain = 1, /* as D-STAR: see mbe_encoder_fit_floor() */
 };
+
+const struct ambe_enc_tables*
+mbe_ambe2450_enc_tables(void) {
+    return &ambe2450_enc_tables;
+}
 
 void
 mbe_ambe2450EncoderReset(mbe_ambe2450_encoder* enc) {
@@ -152,6 +175,100 @@ ambe2450_enc_log_amplitudes(int b0, int b1, const float m[57], float a[57]) {
     }
 }
 
+/* x stored as a float: under x87 excess precision a value's extra bits are
+ * dropped here, and under fast-math no arithmetic is reassociated across it. */
+static float
+ambe2450_stored(float x) {
+    volatile float stored = x;
+    return stored;
+}
+
+static uint32_t
+ambe2450_bits(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return bits;
+}
+
+/*
+ * Rate 33's gain step under the decoder's cap (docs/dvsi-parity.md, "Rate 33:
+ * the gain cap"). The decoder plays P[i] = min(13, Dg[i] + 0.5 gamma(-1))
+ * (mbe_ambe2450_capped_gain(), the decoder's own function, on the sum formed as
+ * the decoder forms it), which the shared quantizer, pricing every index at its
+ * uncapped level, does not know.
+ *
+ * Cap out of reach: the top level's sum Dg[31] + 0.5 gamma(-1) comes back from
+ * the cap unchanged by its bits (a history at or under 12.251008987426758, or a
+ * NaN): the shared ambe_enc_quantize_gain() and nothing else, as before the cap.
+ *
+ * Cap in reach: rate 33's own step, the shared quantizer not called. Index i is
+ * capped from a history above 2 (13 - Dg[i]): 31 above 12.251009, 30 above
+ * 14.444838, 29 above 15.347064, ... 0 above 30 (from a history of 14 only 31
+ * is). The frame's gain x = mean_a + 0.5 log2 L, every step stored to a float
+ * (0.5 log2 L from D-STAR's table of correctly rounded values,
+ * mbe_ambe2400_enc_half_log2(), so that the platform's log2f() does not enter).
+ * The index: a NaN x, 0; x at or above the highest played level P[31], the
+ * lowest index that plays it; x at or under P[0], 0; otherwise the nearest
+ * played level, ties to the lower index. With the ends decided first, x and
+ * every level compared lie in [P[0], P[31]], within [4.125, 13] for every
+ * history that reaches the cap (P[0] = -2 + 0.5 gamma(-1) is at least 4.125
+ * there, and no level passes 13), where the difference of two floats is exact
+ * in binary64: the decision is the same in every build for the same stored
+ * inputs. gamma_q is the played level of the index sent, P[index], always. The
+ * envelope is flattened (mbe_encoder_fit_floor()) only when x lies under the
+ * lowest played level P[0], toward the mean that level plays, as the shared
+ * step does it against its own lowest level: with a history of 30 or more every
+ * index plays 13, and a frame whose gain is above 13 keeps its envelope. The
+ * library's encoder follows its own rule here, the nearest level its decoder
+ * plays.
+ */
+static void
+ambe2450_enc_capped_gain(struct ambe_enc_frame* q, const float played[32]) {
+    const struct ambe_enc_tables* t = &ambe2450_enc_tables;
+    const float x = ambe2450_stored(q->mean_a + mbe_ambe2400_enc_half_log2(q->L));
+    const int top = t->dg_count - 1;
+    const int is_nan = (ambe2450_bits(x) & 0x7FFFFFFFu) > 0x7F800000u;
+    int index = 0; /* a NaN gain, and a gain at or under P[0] (and under P[31]) */
+    if (!is_nan && x >= played[top]) {
+        index = top;
+        while (index > 0 && ambe2450_bits(played[index - 1]) == ambe2450_bits(played[top])) {
+            index--;
+        }
+    } else if (!is_nan && x > played[0]) {
+        double best_err = (double)x - (double)played[0];
+        for (int c = 1; c < t->dg_count; c++) {
+            const double d = (double)played[c] - (double)x;
+            const double err = (d < 0.0) ? -d : d;
+            if (err < best_err) {
+                best_err = err;
+                index = c;
+            }
+        }
+    }
+    q->b[2] = index;
+    q->gamma_q = played[index];
+    if (t->fit_floor_gain && x < played[0]) {
+        const float floor_mean = q->gamma_q - (0.5f * log2f((float)q->L));
+        q->mean_a = mbe_encoder_fit_floor(q->a, q->L, q->mean_a, floor_mean);
+    }
+}
+
+void
+mbe_ambe2450_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp) {
+    const struct ambe_enc_tables* t = &ambe2450_enc_tables;
+    const float half = ambe2450_stored(0.5f * prev_mp->gamma);
+    const float top = ambe2450_stored(t->dg[t->dg_count - 1] + half);
+    if (ambe2450_bits(mbe_ambe2450_capped_gain(top)) == ambe2450_bits(top)) {
+        ambe_enc_quantize_gain(q, t, prev_mp);
+        return;
+    }
+    float played[32];
+    for (int c = 0; c < t->dg_count; c++) {
+        played[c] = mbe_ambe2450_capped_gain(ambe2450_stored(t->dg[c] + half));
+    }
+    ambe2450_enc_capped_gain(q, played);
+}
+
 void
 mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_parms* prev_mp, char ambe_d[49]) {
     struct ambe_enc_frame q = {0};
@@ -162,21 +279,43 @@ mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_pa
     q.L = mbe_ambe2450_harmonic_count(b0);
     memcpy(q.a, a, sizeof(q.a));
     ambe_enc_mean_amplitude(&q);
-    ambe_enc_quantize_gain(&q, &ambe2450_enc_tables, prev_mp);
+    mbe_ambe2450_enc_quantize_gain(&q, prev_mp);
     ambe_enc_prediction(&q, &ambe2450_enc_tables, prev_mp);
     ambe_enc_quantize_residual(&q, &ambe2450_enc_tables);
     mbe_ambe2450_pack(q.b, ambe_d);
 }
 
+/*
+ * A frame sent with no voiced band (V/UV row 16) carries one fixed pitch code,
+ * b0 119 (56 harmonics), instead of the tracked pitch, with every amplitude the
+ * unvoiced estimate of eq 44 on that code's harmonic grid. Clause 4.1 codes
+ * every voice frame's own fundamental; the tracked pitch of noise is
+ * arbitrary, so the grid such a frame was coded on was too. b0 119 is the code
+ * DVSI's encoder sends most on row-16 frames (docs/dvsi-parity.md, "Encoder
+ * pitch code of unvoiced frames").
+ */
+#define AMBE2450_ENC_UNVOICED_VUV 16
+#define AMBE2450_ENC_UNVOICED_B0  (MBE_AMBE2450_PITCH_CODES - 1)
+
+static int
+ambe2450_enc_unvoiced_grid(const struct mbe_encoder_frontend* fe, struct mbe_analysis_result* res, float m[57]) {
+    const int b0 = AMBE2450_ENC_UNVOICED_B0;
+    mbe_analysis_measure_at(&fe->tables, &fe->analysis, mbe_ambe2450_f0(b0), res);
+    for (int l = 1; l <= mbe_ambe2450_harmonic_count(b0); l++) {
+        m[l] = AMBE2450_ENC_MAG_SCALE * res->noise_magnitude[l];
+    }
+    return b0;
+}
+
 /* Quantize and pack a voice frame; cur_mp is the decoder's model of it. */
 static int
-ambe2450_enc_voice(mbe_ambe2450_encoder* enc, const struct mbe_analysis_result* res, char ambe_d[49], mbe_parms* cur_mp,
+ambe2450_enc_voice(mbe_ambe2450_encoder* enc, struct mbe_analysis_result* res, char ambe_d[49], mbe_parms* cur_mp,
                    const mbe_parms* prev_mp) {
     unsigned char bands[MBE_ANALYSIS_BANDS];
     float m[57] = {0};
     float a[57] = {0};
 
-    const int b0 = mbe_ambe2450_pitch_code(res->f0);
+    int b0 = mbe_ambe2450_pitch_code(res->f0);
     const int L = mbe_ambe2450_harmonic_count(b0);
     mbe_analysis_band_voicing(res, L, enc->bands_prev, bands);
     for (int l = 1; l <= L; l++) {
@@ -184,6 +323,9 @@ ambe2450_enc_voice(mbe_ambe2450_encoder* enc, const struct mbe_analysis_result* 
         m[l] = AMBE2450_ENC_MAG_SCALE * (voiced ? res->voiced_magnitude[l] : res->noise_magnitude[l]);
     }
     const int b1 = mbe_ambe2450_quantize_vuv(b0, m, bands);
+    if (b1 == AMBE2450_ENC_UNVOICED_VUV) {
+        b0 = ambe2450_enc_unvoiced_grid(&enc->fe, res, m);
+    }
     ambe2450_enc_log_amplitudes(b0, b1, m, a);
     mbe_ambe2450_quantize_amplitudes(b0, b1, a, prev_mp, ambe_d);
 

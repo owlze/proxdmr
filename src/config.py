@@ -270,7 +270,14 @@ class HotspotConfig(BaseModel):
     auto_tg_bm: bool = True
     auto_record: bool = True
     allstar_node: str = "1999"
+    allstar_mode: str = "node"
+    allstar_portal_password: str = ""
     allstar_always_online: bool = True
+    allstar_allow_incoming: bool = True
+    allstar_show_freq: bool = False
+    allstar_show_tone: bool = False
+    allstar_show_distance: bool = False
+    qth_locator: str = ""
     show_server_load_indicator: bool = True
     hidden: bool = False
     model_config = {"extra": "allow"}
@@ -309,7 +316,7 @@ class AppSettings(BaseModel):
     transcriber_api_key: str = ""
     transcriber_api_keys: List[str] = Field(default_factory=list)
     transcriber_engine: str = "groq"
-    transcriber_model: str = "gemini-3.5-flash"
+    transcriber_model: str = ""
     translation_engine: str = "groq"
     semantic_optimization: bool = False
     transcriber_target_lang: str = "ru"
@@ -324,7 +331,7 @@ class AppSettings(BaseModel):
     groq_use_other_keys: Optional[bool] = None
     tts_enabled: bool = False
     tts_engine: str = "piper"
-    tts_model: str = "gemini-3.1-flash-tts-preview"
+    tts_model: str = ""
     tts_voice: str = "ru_RU-terra5871-medium"
     tts_voices_by_engine: Dict[str, str] = Field(default_factory=dict)
     tts_speed: float = 1.0
@@ -465,9 +472,23 @@ def load_app_settings() -> AppSettings:
                 settings_modified = True
                 break
 
-        # Migrate deprecated Gemini models to gemini-3.5-flash
-        if any(dep in app_settings.transcriber_model.lower() for dep in ["gemini-2.5-", "gemini-2.0-", "gemini-1.5-"]):
-            app_settings.transcriber_model = "gemini-3.5-flash"
+        # Clear retired / shut-down Gemini models so user picks an active model on first Gemini use
+        _retired_asr_substrings = (
+            "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-", "gemini-1.5-",
+            "gemini-3.1-flash-lite-preview", "gemini-3-pro-preview",
+        )
+        _tm_low = (app_settings.transcriber_model or "").strip().lower()
+        if _tm_low and _tm_low != "gemini-2.5-flash-lite" and any(dep in _tm_low for dep in _retired_asr_substrings):
+            app_settings.transcriber_model = ""
+            settings_modified = True
+
+        _retired_tts_substrings = (
+            "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts",
+            "gemini-2.5-pro-preview-tts", "gemini-3.1-flash-live-preview",
+        )
+        _ttsm_low = (app_settings.tts_model or "").strip().lower()
+        if _ttsm_low and any(dep in _ttsm_low for dep in _retired_tts_substrings):
+            app_settings.tts_model = ""
             settings_modified = True
 
         # Validate contacts_gateway hotspot_id

@@ -2,7 +2,7 @@
  * ProxDMR AMBE+2 Vocoder Modal & Synthesis Tuning Controls (mbelib-neo)
  */
 
-import { scheduleSyncClientSettings } from '../core/state.js?v=2.9.698';
+import { pushNavState, notifyNavClosed, scheduleSyncClientSettings } from '../core/state.js?v=2.9.698';
 
 export function setupDsdfmeModal() {
   const ambeModal = document.getElementById("ambeModal");
@@ -24,6 +24,9 @@ export function setupDsdfmeModal() {
   const saveAmbePresetText = document.getElementById("saveAmbePresetText");
 
   let activePresetId = localStorage.getItem("proxdmr_ambe_active_preset") || "1";
+  let _ambeModalOpen = false;
+  let _ambeSnapshot = null;
+  let _ambeDraft = null;
 
   const DEFAULT_AMBE_PRESETS = {
     "1": { spectral_enh: true, high_band_gain_db: 0.5, unvoiced_gain_db: -1.5 }, // Default / Balanced
@@ -31,15 +34,114 @@ export function setupDsdfmeModal() {
     "3": { spectral_enh: true, high_band_gain_db: 0.0, unvoiced_gain_db: -1.5 }  // Soft Studio
   };
 
-  function openModal() {
-    ambeModal.classList.add("show");
-    ambeModal.style.display = "flex";
+  function readStoredAmbePreset(pid) {
+    const defCfg = DEFAULT_AMBE_PRESETS[pid] || DEFAULT_AMBE_PRESETS["1"];
+    let parsed = null;
+    const raw = localStorage.getItem(`proxdmr_ambe_preset_${pid}`);
+    if (raw) {
+      try { parsed = JSON.parse(raw); } catch (_) {}
+    }
+    return Object.assign({}, defCfg, (parsed && typeof parsed === "object") ? parsed : {});
   }
 
-  function closeModal() {
-    ambeModal.classList.remove("show");
-    ambeModal.style.display = "none";
+  function beginAmbeDraftSession() {
+    const storedActive = localStorage.getItem("proxdmr_ambe_active_preset") || "1";
+    const startId = DEFAULT_AMBE_PRESETS[storedActive] ? storedActive : "1";
+    const presetsSnap = {};
+    const presetsDraft = {};
+    ["1", "2", "3"].forEach((pid) => {
+      const cfg = readStoredAmbePreset(pid);
+      presetsSnap[pid] = Object.assign({}, cfg);
+      presetsDraft[pid] = Object.assign({}, cfg);
+    });
+    _ambeSnapshot = {
+      activePresetId: startId,
+      presets: presetsSnap,
+      controls: Object.assign({}, presetsSnap[startId])
+    };
+    _ambeDraft = {
+      activePresetId: startId,
+      presets: presetsDraft,
+      dirtyPresets: {}
+    };
+    activePresetId = startId;
+    updateControlsUI(_ambeDraft.presets[activePresetId]);
+    updatePresetButtonsUI();
   }
+
+  function saveCurrentControlsToAmbeDraft(targetId = null) {
+    if (!_ambeDraft) return;
+    const pid = DEFAULT_AMBE_PRESETS[String(targetId)] ? String(targetId) : activePresetId;
+    _ambeDraft.activePresetId = pid;
+    _ambeDraft.presets[pid] = Object.assign({}, getCurrentControlsState());
+    _ambeDraft.dirtyPresets[pid] = true;
+  }
+
+  function commitAmbeDraft() {
+    clearTimeout(_syncTimer);
+    _syncTimer = null;
+    if (_ambeDraft) {
+      saveCurrentControlsToAmbeDraft(activePresetId);
+      ["1", "2", "3"].forEach((pid) => {
+        if (_ambeDraft.dirtyPresets[pid] || pid === activePresetId) {
+          localStorage.setItem(`proxdmr_ambe_preset_${pid}`, JSON.stringify(_ambeDraft.presets[pid]));
+        }
+      });
+      localStorage.setItem("proxdmr_ambe_active_preset", activePresetId);
+    } else {
+      const state = getCurrentControlsState();
+      localStorage.setItem("proxdmr_ambe_active_preset", activePresetId);
+      localStorage.setItem(`proxdmr_ambe_preset_${activePresetId}`, JSON.stringify(state));
+    }
+    _ambeModalOpen = false;
+    _ambeSnapshot = null;
+    _ambeDraft = null;
+    updatePresetButtonsUI();
+    sendVocoderNow(false);
+    scheduleSyncClientSettings(0);
+  }
+
+  function rollbackAmbeDraft() {
+    clearTimeout(_syncTimer);
+    _syncTimer = null;
+    const snap = _ambeSnapshot;
+    _ambeModalOpen = false;
+    _ambeSnapshot = null;
+    _ambeDraft = null;
+    if (!snap) return;
+    activePresetId = snap.activePresetId;
+    updateControlsUI(snap.controls);
+    updatePresetButtonsUI();
+    sendVocoderNow(true, snap.controls);
+  }
+
+  function openModal() {
+    if (typeof window.closePrimaryModals === "function") {
+      window.closePrimaryModals("ambeModal");
+    }
+    _ambeModalOpen = true;
+    ambeModal.classList.add("show");
+    ambeModal.style.display = "flex";
+    pushNavState("modal", "ambeModal");
+  }
+
+  function closeModal(committed = false, fromPopstate = false) {
+    if (ambeModal && (ambeModal.classList.contains("show") || ambeModal.classList.contains("active") || ambeModal.style.display === "flex")) {
+      if (!committed && _ambeModalOpen) {
+        rollbackAmbeDraft();
+      } else {
+        _ambeModalOpen = false;
+        _ambeSnapshot = null;
+        _ambeDraft = null;
+      }
+      ambeModal.classList.remove("show", "active");
+      ambeModal.style.display = "none";
+      if (!fromPopstate) {
+        notifyNavClosed();
+      }
+    }
+  }
+  window.closeAmbeModal = (fromPopstate = false) => closeModal(false, Boolean(fromPopstate));
 
   function formatDb(val) {
     const num = parseFloat(val) || 0.0;
@@ -91,65 +193,77 @@ export function setupDsdfmeModal() {
     return out;
   }
 
-  function sendVocoderNow() {
+  function sendVocoderNow(previewOnly = false, overrideState = null) {
     clearTimeout(_syncTimer);
     _syncTimer = null;
     if (typeof window !== "undefined" && (!window.__proxdmrClientSettingsHydrated || window.__proxdmrHydratingClientSettings)) {
       return;
     }
-    const state = getCurrentControlsState();
+    const state = overrideState || getCurrentControlsState();
     if (window.ws && typeof window.ws.send === "function" && window.ws.readyState === WebSocket.OPEN) {
-      window.ws.send(JSON.stringify({
+      const payload = {
         type: "set_vocoder_settings",
-        spectral_enh: state.spectral_enh,
-        high_band_gain_db: state.high_band_gain_db,
-        unvoiced_gain_db: state.unvoiced_gain_db,
-        active_preset: activePresetId,
-        presets: _readAmbePresetsMap()
-      }));
+        spectral_enh: Boolean(state.spectral_enh),
+        high_band_gain_db: Number(state.high_band_gain_db),
+        unvoiced_gain_db: Number(state.unvoiced_gain_db),
+        preview_only: Boolean(previewOnly)
+      };
+      if (!previewOnly) {
+        payload.active_preset = activePresetId;
+        payload.presets = _readAmbePresetsMap();
+      }
+      window.ws.send(JSON.stringify(payload));
     }
   }
 
-  function scheduleSyncSettings(immediate = false) {
+  function scheduleSyncSettings(immediate = false, previewOnly = false) {
     if (typeof window !== "undefined" && (!window.__proxdmrClientSettingsHydrated || window.__proxdmrHydratingClientSettings)) {
       return;
     }
     clearTimeout(_syncTimer);
     if (immediate) {
-      sendVocoderNow();
+      sendVocoderNow(previewOnly);
       return;
     }
     _syncTimer = setTimeout(() => {
       _syncTimer = null;
-      sendVocoderNow();
+      sendVocoderNow(previewOnly);
     }, 120);
   }
 
   function autoSaveCurrentAmbeState(skipRemoteSync = false, immediate = false) {
+    if (_ambeModalOpen && _ambeDraft) {
+      saveCurrentControlsToAmbeDraft(activePresetId);
+      if (!skipRemoteSync) {
+        scheduleSyncSettings(immediate, true);
+      }
+      return;
+    }
     const state = getCurrentControlsState();
     localStorage.setItem("proxdmr_ambe_active_preset", activePresetId);
     localStorage.setItem(`proxdmr_ambe_preset_${activePresetId}`, JSON.stringify(state));
     if (!skipRemoteSync) {
-      scheduleSyncSettings(immediate);
+      scheduleSyncSettings(immediate, false);
       scheduleSyncClientSettings(immediate ? 0 : 250);
     }
   }
 
   function updatePresetButtonsUI() {
     const storedActive = localStorage.getItem("proxdmr_ambe_active_preset");
-    if (storedActive && DEFAULT_AMBE_PRESETS[storedActive]) {
-      activePresetId = storedActive;
+    const persistedActive = (storedActive && DEFAULT_AMBE_PRESETS[storedActive]) ? storedActive : "1";
+    if (!_ambeModalOpen) {
+      activePresetId = persistedActive;
     }
     ambePresetButtons.forEach(btn => {
       const pId = btn.getAttribute("data-ambe-preset");
       btn.classList.toggle("active", pId === activePresetId);
     });
     document.querySelectorAll(".btn-ambe-mini-preset .mini-preset-label").forEach(lbl => {
-      lbl.textContent = `P${activePresetId}`;
+      lbl.textContent = `P${persistedActive}`;
     });
     document.querySelectorAll(".ambe-menu .mini-preset-item").forEach(item => {
       const pId = item.getAttribute("data-ambe-preset");
-      item.classList.toggle("active", pId === activePresetId);
+      item.classList.toggle("active", pId === persistedActive);
     });
     if (saveAmbePresetText) {
       saveAmbePresetText.textContent = window.t ? window.t("ambe.btn_save_text", { id: activePresetId }) : `Сохранить в P${activePresetId}`;
@@ -162,30 +276,37 @@ export function setupDsdfmeModal() {
   function applyAmbePreset(id, skipRemoteSync = false) {
     const candidate = id ? id.toString() : "1";
     activePresetId = DEFAULT_AMBE_PRESETS[candidate] ? candidate : "1";
-    localStorage.setItem("proxdmr_ambe_active_preset", activePresetId);
 
-    const defCfg = DEFAULT_AMBE_PRESETS[activePresetId] || DEFAULT_AMBE_PRESETS["1"];
-    let parsed = null;
-    const raw = localStorage.getItem(`proxdmr_ambe_preset_${activePresetId}`);
-    if (raw) {
-      try { parsed = JSON.parse(raw); } catch (e) {}
+    if (_ambeModalOpen && _ambeDraft) {
+      _ambeDraft.activePresetId = activePresetId;
+      const cfg = _ambeDraft.presets[activePresetId] || readStoredAmbePreset(activePresetId);
+      updateControlsUI(cfg);
+      updatePresetButtonsUI();
+      if (!skipRemoteSync) {
+        sendVocoderNow(true);
+      }
+      return;
     }
-    const cfg = Object.assign({}, defCfg, (parsed && typeof parsed === "object") ? parsed : {});
+
+    localStorage.setItem("proxdmr_ambe_active_preset", activePresetId);
+    const cfg = readStoredAmbePreset(activePresetId);
 
     updateControlsUI(cfg);
     updatePresetButtonsUI();
     if (!skipRemoteSync) {
-      sendVocoderNow();
+      sendVocoderNow(false);
       scheduleSyncClientSettings(0);
     }
   }
   window.applyAmbePreset = applyAmbePreset;
   window.updateAmbePresetUI = updatePresetButtonsUI;
   window.refreshAmbeVocoderFromStorage = () => {
+    if (_ambeModalOpen) return;
     const cur = localStorage.getItem("proxdmr_ambe_active_preset") || "1";
     applyAmbePreset(cur, true);
   };
   window.updateVocoderUI = (conf) => {
+    if (_ambeModalOpen) return;
     if (conf && typeof conf === "object" && conf.active_preset && DEFAULT_AMBE_PRESETS[String(conf.active_preset)]) {
       localStorage.setItem("proxdmr_ambe_active_preset", String(conf.active_preset));
     }
@@ -204,10 +325,15 @@ export function setupDsdfmeModal() {
   function saveCurrentToPreset(id) {
     const targetId = DEFAULT_AMBE_PRESETS[String(id)] ? String(id) : "1";
     activePresetId = targetId;
-    const state = getCurrentControlsState();
-    localStorage.setItem("proxdmr_ambe_active_preset", targetId);
-    localStorage.setItem(`proxdmr_ambe_preset_${targetId}`, JSON.stringify(state));
-    applyAmbePreset(targetId, false);
+    if (_ambeModalOpen && _ambeDraft) {
+      saveCurrentControlsToAmbeDraft(targetId);
+      sendVocoderNow(true);
+    } else {
+      const state = getCurrentControlsState();
+      localStorage.setItem("proxdmr_ambe_active_preset", targetId);
+      localStorage.setItem(`proxdmr_ambe_preset_${targetId}`, JSON.stringify(state));
+      applyAmbePreset(targetId, false);
+    }
 
     if (saveAmbePresetBtn) {
       saveAmbePresetBtn.classList.add("saved-flash");
@@ -229,35 +355,34 @@ export function setupDsdfmeModal() {
     if (trigger) {
       e.preventDefault();
       e.stopPropagation();
-      const curId = localStorage.getItem("proxdmr_ambe_active_preset") || activePresetId || "1";
-      applyAmbePreset(curId, true);
+      beginAmbeDraftSession();
       openModal();
     }
   });
 
   if (closeBtn) closeBtn.addEventListener("click", () => {
-    closeModal();
-    if (typeof window.flushPendingClientSettingsSync === "function") {
-      window.flushPendingClientSettingsSync();
-    }
+    closeModal(false, false);
   });
   if (bottomSaveBtn) bottomSaveBtn.addEventListener("click", () => {
-    saveCurrentToPreset(activePresetId);
-    closeModal();
+    commitAmbeDraft();
+    closeModal(true, false);
   });
   if (resetBtn) resetBtn.addEventListener("click", () => {
-    const def = DEFAULT_AMBE_PRESETS[activePresetId] || DEFAULT_AMBE_PRESETS["1"];
+    const def = Object.assign({}, DEFAULT_AMBE_PRESETS[activePresetId] || DEFAULT_AMBE_PRESETS["1"]);
     updateControlsUI(def);
-    saveCurrentToPreset(activePresetId);
+    if (_ambeModalOpen && _ambeDraft) {
+      _ambeDraft.presets[activePresetId] = def;
+      _ambeDraft.dirtyPresets[activePresetId] = true;
+      sendVocoderNow(true);
+    } else {
+      saveCurrentToPreset(activePresetId);
+    }
   });
 
   if (ambeModal) {
     ambeModal.addEventListener("click", (e) => {
       if (e.target === ambeModal) {
-        closeModal();
-        if (typeof window.flushPendingClientSettingsSync === "function") {
-          window.flushPendingClientSettingsSync();
-        }
+        closeModal(false, false);
       }
     });
   }

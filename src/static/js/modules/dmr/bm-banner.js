@@ -15,8 +15,8 @@ import {
   calculateCardPacketLoss,
   updatePingElement
 } from "../network/ping-sparklines.js?v=2.9.826";
-import { openBmBenchmarkModal } from "./bm-benchmark.js?v=2.9.842";
-import { isHotspotCollapsed, isHotspotLiveCollapsed } from "../audio/volume-mute.js?v=2.9.842";
+import { openBmBenchmarkModal } from "./bm-benchmark.js?v=2.9.860";
+import { isHotspotCollapsed, isHotspotLiveCollapsed } from "../audio/volume-mute.js?v=2.9.860";
 import { isoToEmoji, getLocalizedCountryName, ITU_COUNTRY_META } from "../core/formatters.js?v=2.9.787";
 
 // ── Server-backed pinned-servers & sort-prefs cache ────────────────────
@@ -461,7 +461,7 @@ export const DMR_NETWORK_PROFILES = {
     defaultTgTs1: 0,
     defaultTgTs2: 0,
     hasBmApi: false,
-    hasRpto: true,
+    hasRpto: false,
     hasXlxModule: false,
     isAllStar: true,
     customIconUrl: "",

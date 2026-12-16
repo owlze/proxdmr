@@ -381,6 +381,11 @@ class RumbleAsrService:
         gc.collect()
         self._processor = processor
         self._model = model
+        try:
+            import memguard
+            memguard.notify_model_loaded("rumble-2-flash")
+        except Exception:
+            pass
         logger.info(f"[RUMBLE-ASR] Model loaded in {time.monotonic() - t0:.2f}s.")
         return processor, model
 

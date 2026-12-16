@@ -181,7 +181,14 @@ class HotspotRuntime:
             "xlx_module": getattr(self.config, "xlx_module", "D") or "D",
             "dmrplus_reflector": getattr(self.config, "dmrplus_reflector", "4530") or "4530",
             "allstar_node": getattr(self.config, "allstar_node", "1999") or "1999",
+            "allstar_mode": str(getattr(self.config, "allstar_mode", "node") or "node").strip().lower(),
+            "allstar_portal_password": str(getattr(self.config, "allstar_portal_password", "") or ""),
             "allstar_always_online": bool(getattr(self.config, "allstar_always_online", True)),
+            "allstar_allow_incoming": bool(getattr(self.config, "allstar_allow_incoming", True)),
+            "allstar_show_freq": bool(getattr(self.config, "allstar_show_freq", False)),
+            "allstar_show_tone": bool(getattr(self.config, "allstar_show_tone", False)),
+            "allstar_show_distance": bool(getattr(self.config, "allstar_show_distance", False)),
+            "qth_locator": str(getattr(self.config, "qth_locator", "") or ""),
             "ysf_host": getattr(self.config, "ysf_host", "") or "",
             "ysf_port": int(getattr(self.config, "ysf_port", 42000) or 42000),
             "ysf_room_id": getattr(self.config, "ysf_room_id", "") or getattr(self.config, "ysf_room", "") or "",
@@ -735,14 +742,22 @@ class HotspotManager:
                 rt.config.auto_record = getattr(hs_cfg, "auto_record", False)
                 if getattr(hs_cfg, "hidden", False) and rt.client:
                     asyncio.create_task(rt.client.disconnect(is_retry=False))
-                if (getattr(hs_cfg, "network_type", "") or "").lower() == "allstar" and bool(getattr(hs_cfg, "allstar_always_online", True)):
+                if (
+                    (getattr(hs_cfg, "network_type", "") or "").lower() == "allstar"
+                    and str(getattr(hs_cfg, "allstar_mode", "node") or "node").strip().lower() != "appauth"
+                    and bool(getattr(hs_cfg, "allstar_always_online", True))
+                ):
                     try:
                         from asl_container_manager import asl_container_mgr
                         callsign = getattr(hs_cfg, "callsign", "N0CALL")
                         password = getattr(hs_cfg, "bm_password", "")
                         node_str = str(getattr(hs_cfg, "allstar_node", "1999") or "1999").strip()
+                        allow_inc = bool(getattr(hs_cfg, "allstar_allow_incoming", True))
                         loop = asyncio.get_running_loop()
-                        loop.run_in_executor(None, asl_container_mgr.start_instance, str(user_id), node_str, password, callsign)
+                        loop.run_in_executor(
+                            None,
+                            lambda u=str(user_id), n=node_str, p=password, c=callsign, ai=allow_inc: asl_container_mgr.start_instance(u, n, p, c, allow_incoming=ai),
+                        )
                     except Exception as e:
                         logger.warning(f"[MANAGER] Error ensuring ASL container started for user {user_id}: {e}")
             else:
@@ -1098,26 +1113,25 @@ class HotspotManager:
         net_type = (getattr(cfg, "network_type", "bm") or "bm").lower()
         if net_type == "allstar":
             from allstar_engine import AllStarClient, AllStarClientAdapter
+            asl_mode = str(getattr(cfg, "allstar_mode", "node") or "node").strip().lower()
             node_num = str(getattr(cfg, "allstar_node", "1999") or "1999").strip()
-            # Автоматически строим hostname локального ASL-контейнера по формуле
-            # asl_{user_id}_{node} — идентично asl_container_manager._container_name().
-            # Поля bm_master_host/bm_master_port из UI игнорируются для AllStar:
-            # пользователю достаточно ввести только номер ноды и пароль.
             _uid_clean = "".join(c for c in str(user_id) if c.isalnum() or c in ("-", "_"))
-            _node_clean = "".join(c for c in node_num if c.isdigit())
-            host = f"asl_{_uid_clean}_{_node_clean}"
+            _node_clean = "".join(c for c in node_num if c.isdigit()) or "1999"
+            host = "127.0.0.1" if asl_mode == "appauth" else f"asl_{_uid_clean}_{_node_clean}"
             port = 4569
-            password = cfg.bm_password or ""
+            portal_pwd = str(getattr(cfg, "allstar_portal_password", "") or "").strip()
+            password = (portal_pwd or cfg.bm_password or "") if asl_mode == "appauth" else (cfg.bm_password or "")
             callsign = cfg.callsign or "N0CALL"
             asl_client = AllStarClient(
                 host=host,
                 port=port,
                 node=node_num,
-                username="proxdmr",
-                password="proxdmr_secret_iax",
+                username="allstar-public" if asl_mode == "appauth" else "proxdmr",
+                password="allstar" if asl_mode == "appauth" else "proxdmr_secret_iax",
                 callsign=callsign,
-                context="iaxrpt",
-                asl_password=password
+                context="allstar-public" if asl_mode == "appauth" else "iaxrpt",
+                asl_password=password,
+                auth_mode=asl_mode,
             )
             runtime.allstar_client = asl_client
             runtime.client = AllStarClientAdapter(asl_client, cfg.id, user_id, self)
@@ -1407,14 +1421,22 @@ class HotspotManager:
         # Ensure ASL core containers are started for allstar_always_online=True hotspots
         for uid, hs_dict in self.user_runtimes.items():
             for hid, rt in hs_dict.items():
-                if (getattr(rt.config, "network_type", "") or "").lower() == "allstar" and bool(getattr(rt.config, "allstar_always_online", True)):
+                if (
+                    (getattr(rt.config, "network_type", "") or "").lower() == "allstar"
+                    and str(getattr(rt.config, "allstar_mode", "node") or "node").strip().lower() != "appauth"
+                    and bool(getattr(rt.config, "allstar_always_online", True))
+                ):
                     try:
                         from asl_container_manager import asl_container_mgr
                         callsign = getattr(rt.config, "callsign", "N0CALL")
                         password = getattr(rt.config, "bm_password", "")
                         node_str = str(getattr(rt.config, "allstar_node", "1999") or "1999").strip()
+                        allow_inc = bool(getattr(rt.config, "allstar_allow_incoming", True))
                         loop = asyncio.get_running_loop()
-                        loop.run_in_executor(None, asl_container_mgr.start_instance, str(uid), node_str, password, callsign)
+                        loop.run_in_executor(
+                            None,
+                            lambda u=str(uid), n=node_str, p=password, c=callsign, ai=allow_inc: asl_container_mgr.start_instance(u, n, p, c, allow_incoming=ai),
+                        )
                     except Exception as e:
                         logger.warning(f"[MANAGER] Error ensuring ASL container started on startup: {e}")
 
@@ -2016,12 +2038,14 @@ class HotspotManager:
 
         old_net = (getattr(old_rt.config, "network_type", "") or "").lower()
         new_net = (getattr(cfg, "network_type", "") or "").lower()
+        old_asl_mode = str(getattr(old_rt.config, "allstar_mode", "node") or "node").strip().lower()
+        new_asl_mode = str(getattr(cfg, "allstar_mode", "node") or "node").strip().lower()
         old_node = str(getattr(old_rt.config, "allstar_node", "1999") or "1999").strip()
         new_node = str(getattr(cfg, "allstar_node", "1999") or "1999").strip()
         old_always_online = bool(getattr(old_rt.config, "allstar_always_online", True))
         new_always_online = bool(getattr(cfg, "allstar_always_online", True))
 
-        if old_net == "allstar" and (new_net != "allstar" or old_node != new_node):
+        if old_net == "allstar" and old_asl_mode != "appauth" and (new_net != "allstar" or new_asl_mode == "appauth" or old_node != new_node):
             try:
                 from asl_container_manager import asl_container_mgr
                 asl_container_mgr.delete_instance(user_id=str(uid), node_number=old_node)
@@ -2031,7 +2055,7 @@ class HotspotManager:
         is_hidden = getattr(cfg, "hidden", False)
         is_collapsed = getattr(cfg, "collapsed", False)
         should_connect = False if (is_hidden or is_collapsed) else (auto_connect if auto_connect is not None else was_connected)
-        if old_net == "allstar" and old_always_online and not new_always_online and not should_connect:
+        if old_net == "allstar" and old_asl_mode != "appauth" and new_asl_mode != "appauth" and old_always_online and not new_always_online and not should_connect:
             try:
                 from asl_container_manager import asl_container_mgr
                 asl_container_mgr.stop_instance(user_id=str(uid), node_number=new_node)
@@ -2051,6 +2075,8 @@ class HotspotManager:
                 # If incoming password is blank, preserve existing password!
                 if not cfg.bm_password and h.bm_password:
                     cfg.bm_password = h.bm_password
+                if not getattr(cfg, "allstar_portal_password", "") and getattr(h, "allstar_portal_password", ""):
+                    cfg.allstar_portal_password = h.allstar_portal_password
                 if not cfg.bm_api_key and h.bm_api_key:
                     cfg.bm_api_key = h.bm_api_key
                 if not getattr(cfg, "ysf_room_dg_ids", None) and getattr(h, "ysf_room_dg_ids", None):
@@ -2074,13 +2100,17 @@ class HotspotManager:
             rt.client._is_manual_disconnect = False
         self._notify_async({"type": "hotspot_updated", "hotspot": rt.to_dict(), "user_id": uid}, user_id=uid)
 
-        if new_net == "allstar" and new_always_online:
+        if new_net == "allstar" and new_asl_mode != "appauth" and new_always_online:
             try:
                 from asl_container_manager import asl_container_mgr
                 callsign = getattr(cfg, "callsign", "N0CALL")
                 password = getattr(cfg, "bm_password", "")
+                allow_inc = bool(getattr(cfg, "allstar_allow_incoming", True))
                 loop = asyncio.get_running_loop()
-                loop.run_in_executor(None, asl_container_mgr.start_instance, str(uid), new_node, password, callsign)
+                loop.run_in_executor(
+                    None,
+                    lambda u=str(uid), n=new_node, p=password, c=callsign, ai=allow_inc: asl_container_mgr.start_instance(u, n, p, c, allow_incoming=ai),
+                )
             except Exception as e:
                 logger.warning(f"[MANAGER] Error ensuring ASL container started on update: {e}")
 
@@ -2128,8 +2158,11 @@ class HotspotManager:
         if rt.client:
             await rt.client.disconnect()
 
-        # If AllStarLink node, purge container instance and allocated ports
-        if (getattr(rt.config, "network_type", "") or "").lower() == "allstar":
+        # If AllStarLink own-node mode, purge container instance and allocated ports
+        if (
+            (getattr(rt.config, "network_type", "") or "").lower() == "allstar"
+            and str(getattr(rt.config, "allstar_mode", "node") or "node").strip().lower() != "appauth"
+        ):
             try:
                 from asl_container_manager import asl_container_mgr
                 node_to_purge = str(getattr(rt.config, "allstar_node", "") or "1999").strip()

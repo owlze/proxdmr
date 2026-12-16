@@ -8,12 +8,19 @@ import json
 import logging
 import os
 import ssl
+import re
 import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None
 
 logger = logging.getLogger("proxdmr.alerts")
 
@@ -35,6 +42,9 @@ DEFAULT_ALERTS_CONFIG: Dict[str, Any] = {
     "chat_id": "",
     "thread_id": None,
     "language": "ru",
+    "time_mode": "UTC",
+    "local_tz": "",
+    "local_utc_offset_min": None,
     "server_icon": _default_server_icon(),
     "server_label": _default_server_label(),
     "notify_on": {
@@ -50,7 +60,7 @@ DEFAULT_ALERTS_CONFIG: Dict[str, Any] = {
     },
     "thresholds": {
         "cmem_percent": 85,
-        "leak_mb_per_hour": 150,
+        "leak_mb_per_hour": 300,
         "host_ram_percent": 90,
         "host_swap_percent": 50,
         "host_disk_percent": 90,
@@ -67,6 +77,32 @@ DEFAULT_ALERTS_CONFIG: Dict[str, Any] = {
 }
 
 VALID_LANGUAGES = ("ru", "en", "uk", "de", "es", "fr", "it", "nl")
+VALID_TIME_MODES = ("LOC", "UTC")
+_TZ_NAME_RE = re.compile(r"^[A-Za-z0-9_/+.\-]{1,64}$")
+
+
+def _sanitize_time_mode(val: Any) -> str:
+    mode = str(val or "UTC").strip().upper()
+    return mode if mode in VALID_TIME_MODES else "UTC"
+
+
+def _sanitize_local_tz(val: Any) -> str:
+    s = str(val or "").strip()
+    if s and _TZ_NAME_RE.match(s):
+        return s
+    return ""
+
+
+def _sanitize_utc_offset_min(val: Any) -> Optional[int]:
+    if val in (None, ""):
+        return None
+    try:
+        iv = int(val)
+        if -720 <= iv <= 840:
+            return iv
+    except (ValueError, TypeError):
+        pass
+    return None
 
 
 def get_default_data_dir() -> Path:
@@ -132,6 +168,9 @@ def save_alerts_config(data_dir: Optional[Path], cfg: Dict[str, Any]) -> None:
 
     lang = str(cfg.get("language", "ru") or "ru").strip().lower()
     sanitized["language"] = lang if lang in VALID_LANGUAGES else "ru"
+    sanitized["time_mode"] = _sanitize_time_mode(cfg.get("time_mode", "UTC"))
+    sanitized["local_tz"] = _sanitize_local_tz(cfg.get("local_tz", ""))
+    sanitized["local_utc_offset_min"] = _sanitize_utc_offset_min(cfg.get("local_utc_offset_min"))
 
     raw_icon = cfg.get("server_icon")
     if raw_icon is None:
@@ -237,6 +276,12 @@ def merge_ui_update(existing: Dict[str, Any], update: Dict[str, Any]) -> Dict[st
     if "language" in update:
         l_val = str(update["language"] or "ru").strip().lower()
         merged["language"] = l_val if l_val in VALID_LANGUAGES else "ru"
+    if "time_mode" in update:
+        merged["time_mode"] = _sanitize_time_mode(update["time_mode"])
+    if "local_tz" in update:
+        merged["local_tz"] = _sanitize_local_tz(update["local_tz"])
+    if "local_utc_offset_min" in update:
+        merged["local_utc_offset_min"] = _sanitize_utc_offset_min(update["local_utc_offset_min"])
     if "server_icon" in update:
         merged["server_icon"] = str(update["server_icon"] or "").strip()[:16]
     if "server_label" in update:
@@ -381,6 +426,37 @@ def format_server_prefix(cfg: Dict[str, Any], fallback_label: str = "") -> str:
     return f"[{label}]"
 
 
+def get_alert_now(cfg: Dict[str, Any]) -> datetime:
+    """Return current timezone-aware datetime according to alerts time_mode (LOC or UTC)."""
+    mode = _sanitize_time_mode(cfg.get("time_mode", "UTC"))
+    if mode == "LOC":
+        tz_name = _sanitize_local_tz(cfg.get("local_tz", ""))
+        if tz_name and ZoneInfo is not None:
+            try:
+                return datetime.now(ZoneInfo(tz_name))
+            except Exception:
+                pass
+        offset_min = _sanitize_utc_offset_min(cfg.get("local_utc_offset_min"))
+        if offset_min is not None:
+            return datetime.now(timezone(timedelta(minutes=offset_min)))
+        return datetime.now().astimezone()
+    return datetime.now(timezone.utc)
+
+
+def format_alert_timestamp(cfg: Dict[str, Any]) -> str:
+    """Format current timestamp string for Telegram alerts according to configured LOC/UTC mode."""
+    mode = _sanitize_time_mode(cfg.get("time_mode", "UTC"))
+    now_dt = get_alert_now(cfg)
+    if mode == "LOC":
+        off = now_dt.utcoffset() or timedelta(0)
+        total_min = int(off.total_seconds() // 60)
+        sign = "+" if total_min >= 0 else "-"
+        abs_min = abs(total_min)
+        hh, mm = divmod(abs_min, 60)
+        return f"{now_dt.strftime('%Y-%m-%d %H:%M:%S')} LOC ({sign}{hh:02d}:{mm:02d})"
+    return now_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
 def send_bm_failover_telegram_alert(message_body: str, data_dir: Optional[Path] = None) -> Tuple[bool, str]:
     """
     Sends an HTML-formatted Telegram notification about BrandMeister server
@@ -394,7 +470,12 @@ def send_bm_failover_telegram_alert(message_body: str, data_dir: Optional[Path] 
         if not token or not chat_id:
             return False, "Telegram bot_token or chat_id not configured"
         prefix = format_server_prefix(cfg)
-        full_text = f"<b>{prefix}</b>\n{message_body}"
+        body = str(message_body or "").rstrip()
+        if "<i>⏱" in body:
+            full_text = f"<b>{prefix}</b>\n{body}"
+        else:
+            ts_str = format_alert_timestamp(cfg)
+            full_text = f"<b>{prefix}</b>\n{body}\n\n<i>⏱ {ts_str}</i>"
         return send_telegram_direct(cfg, full_text)
     except Exception as e:
         return False, str(e)
